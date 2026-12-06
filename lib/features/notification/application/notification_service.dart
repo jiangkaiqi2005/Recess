@@ -1,6 +1,5 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'package:recess/data/providers/database_providers.dart';
@@ -19,14 +18,18 @@ class NotificationService {
   final Ref _ref;
   FlutterLocalNotificationsPlugin? _plugin;
   bool _initialized = false;
+  bool _hadActiveReminders = false;
 
   NotificationService(this._ref);
 
   Future<void> _ensureInit() async {
     if (_initialized) return;
     try {
-      tzdata.initializeTimeZones();
-      tz.setLocalLocation(_localLocation());
+      // 提醒按绝对时刻调度，只需内置 UTC，无需加载 1MB+ 全量 IANA 时区库。
+      if (!tz.timeZoneDatabase.locations.containsKey(tz.UTC.name)) {
+        tz.timeZoneDatabase.add(tz.UTC);
+      }
+      tz.setLocalLocation(tz.UTC);
       _plugin = FlutterLocalNotificationsPlugin();
       await _plugin!.initialize(
         const InitializationSettings(
@@ -36,15 +39,6 @@ class NotificationService {
       _initialized = true;
     } catch (_) {
       _initialized = false; // 插件不可用时下次重试，避免永久失效。
-    }
-  }
-
-  /// 尽量解析本机时区；失败回退 UTC（触发时间按绝对时刻调度，不受影响）。
-  static tz.Location _localLocation() {
-    try {
-      return tz.getLocation(DateTime.now().timeZoneName);
-    } catch (_) {
-      return tz.UTC;
     }
   }
 
@@ -64,13 +58,22 @@ class NotificationService {
   /// 取消全部旧提醒，并按当前课表重排。
   ///
   /// 每次重排都 cancelAll + 全量重排：id 无需跨批稳定，也天然清理了
-  /// 学期/课表变化后残留的提醒。
-  Future<void> reschedule() async {
+  /// 学期/课表变化后残留的提醒。未开启提醒且无待清理闹钟时跳过原生初始化。
+  Future<void> reschedule({bool forceCancel = false}) async {
     try {
-      await _ensureInit();
       final settings = _ref.read(reminderSettingsProvider);
+      if (!settings.enabled && !_hadActiveReminders && !forceCancel) {
+        return;
+      }
+
+      await _ensureInit();
+      if (!_initialized || _plugin == null) return;
       await _plugin!.cancelAll();
-      if (!settings.enabled) return;
+      if (!settings.enabled) {
+        _hadActiveReminders = false;
+        return;
+      }
+      _hadActiveReminders = true;
 
       final semester =
           await _ref.read(semesterRepositoryProvider).getActiveSemester();
@@ -92,7 +95,7 @@ class NotificationService {
           r.id,
           r.title,
           r.body,
-          tz.TZDateTime.from(r.trigger, tz.local),
+          tz.TZDateTime.from(r.trigger, tz.UTC),
           const NotificationDetails(
             android: AndroidNotificationDetails(
               _channelId,

@@ -193,6 +193,18 @@ void main() {
       final b = _c(name: 'B', day: 1, start: 3, end: 4, weeks: const [1]);
       expect(conflictNames([a, b], const []), isEmpty);
     });
+
+    test('支持超过 60 周、乱序周次及混入整周课的冲突判定', () {
+      final a = _c(name: '超长课A', day: 2, start: 1, end: 2, weeks: const [65, 61]);
+      final b = _c(name: '超长课B', day: 2, start: 2, end: 3, weeks: const [65]);
+      final full = ImportCourse.fullWeek(
+        name: '整周课',
+        weeks: const [1, 65],
+        source: 'json',
+      );
+      expect(conflictNames([a, b, full], const []), {'超长课A', '超长课B'});
+      expect(a.weekLabel, '61,65周');
+    });
   });
 
   group('ImportMode', () {

@@ -89,9 +89,28 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
 
   @override
   void dispose() {
+    _releaseWebView();
     unawaited(_orientationController.leaveCaptureMode());
     _schoolSearchController.dispose();
     super.dispose();
+  }
+
+  /// 退出或切换学校时主动清空页面与回调，尽快释放 Chromium 渲染器内存。
+  void _releaseWebView() {
+    final controller = _controller;
+    _controller = null;
+    _adapter = null;
+    if (controller == null) return;
+    try {
+      unawaited(controller.setNavigationDelegate(NavigationDelegate()).catchError((_) {}));
+      unawaited(
+        controller
+            .loadRequest(Uri.parse('about:blank'))
+            .catchError((_) {}),
+      );
+    } catch (_) {
+      // 忽略：页面销毁时平台通道可能已断开。
+    }
   }
 
   @override
@@ -159,123 +178,146 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
     final matches = schoolAdapters
         .where((adapter) => _matchesSchool(adapter, query))
         .toList(growable: false);
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const ImportTargetSemester(),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.primaryContainer
-                .withAlpha((0.3 * 255).round()),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.info_outline, color: theme.colorScheme.primary),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  '登录和浏览保持竖屏；点击抓取时会短暂切换横屏，保证七天课表列位置稳定。',
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        Text('通用入口',
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            )),
-        const SizedBox(height: 8),
-        _CustomUrlCard(onSubmit: (url) {
-          _startLogin(createGenericAdapter(url));
-        }),
-        const SizedBox(height: 16),
-        Text('选择学校',
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
-            )),
-        const SizedBox(height: 8),
-        TextField(
-          key: const Key('school-search-field'),
-          controller: _schoolSearchController,
-          onChanged: (value) => setState(() => _schoolQuery = value),
-          decoration: InputDecoration(
-            hintText: '搜索学校或教务系统',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: _schoolQuery.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: '清空搜索',
-                    onPressed: () {
-                      _schoolSearchController.clear();
-                      setState(() => _schoolQuery = '');
-                    },
-                    icon: const Icon(Icons.clear),
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const ImportTargetSemester(),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer
+                        .withAlpha((0.3 * 255).round()),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-            border: const OutlineInputBorder(),
-            isDense: true,
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline, color: theme.colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '登录和浏览保持竖屏；点击抓取时会短暂切换横屏，保证七天课表列位置稳定。',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text('通用入口',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    )),
+                const SizedBox(height: 8),
+                _CustomUrlCard(onSubmit: (url) {
+                  _startLogin(createGenericAdapter(url));
+                }),
+                const SizedBox(height: 16),
+                Text('选择学校',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    )),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('school-search-field'),
+                  controller: _schoolSearchController,
+                  onChanged: (value) => setState(() => _schoolQuery = value),
+                  decoration: InputDecoration(
+                    hintText: '搜索学校或教务系统',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _schoolQuery.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清空搜索',
+                            onPressed: () {
+                              _schoolSearchController.clear();
+                              setState(() => _schoolQuery = '');
+                            },
+                            icon: const Icon(Icons.clear),
+                          ),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                if (matches.isNotEmpty) ...[
+                  Text(
+                    '高校（${matches.length}/${schoolAdapters.length}）',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                if (matches.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        '没有匹配的学校，可使用上方自定义 URL。',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 16),
-        if (matches.isNotEmpty) ...[
-          Text(
-            '高校（${matches.length}/${schoolAdapters.length}）',
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
+        if (matches.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: matches.length,
+              itemBuilder: (context, index) {
+                final adapter = matches[index];
+                return _SchoolCard(
+                  adapter: adapter,
+                  onTap: () => _startLogin(adapter),
+                );
+              },
             ),
           ),
-          const SizedBox(height: 8),
-          ...matches.map(
-            (adapter) => _SchoolCard(
-              adapter: adapter,
-              onTap: () => _startLogin(adapter),
-            ),
-          ),
-        ],
-        if (matches.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              '没有匹配的学校，可使用上方自定义 URL。',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+          sliver: SliverToBoxAdapter(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(12),
               ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.forum_outlined,
-                size: 20,
-                color: theme.colorScheme.onSecondaryContainer,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  '标记“系统兼容”的学校复用对应教务产品规则，标记“专用适配”的学校已针对页面结构调优；'
-                  '如页面升级后无法抓取，或列表中没有你的学校，请通过应用商店或 GitHub 反馈学校与课表页信息。',
-                  style: theme.textTheme.bodySmall?.copyWith(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.forum_outlined,
+                    size: 20,
                     color: theme.colorScheme.onSecondaryContainer,
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '标记“系统兼容”的学校复用对应教务产品规则，标记“专用适配”的学校已针对页面结构调优；'
+                      '如页面升级后无法抓取，或列表中没有你的学校，请通过应用商店或 GitHub 反馈学校与课表页信息。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-        const SizedBox(height: 24),
       ],
     );
   }
@@ -449,6 +491,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
   // ── 逻辑 ──
 
   void _startLogin(SchoolAdapter adapter) {
+    _releaseWebView();
     final backgroundColor = Theme.of(context).colorScheme.surface;
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)

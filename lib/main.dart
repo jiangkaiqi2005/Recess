@@ -17,6 +17,10 @@ import 'package:recess/features/widget/application/widget_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // 应用内几乎不解码位图，收紧默认 100MB 图像缓存上限以降低内存峰值。
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 50
+    ..maximumSizeBytes = 16 << 20;
   runApp(const ProviderScope(child: RecessApp()));
 }
 
@@ -92,6 +96,13 @@ class _AppEffectsState extends ConsumerState<_AppEffects>
   }
 
   @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache
+      ..clear()
+      ..clearLiveImages();
+  }
+
+  @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // 回到前台：可能跨越了午夜，立即补刷一次今日课程。
     if (state == AppLifecycleState.resumed) {
@@ -110,21 +121,28 @@ class _AppEffectsState extends ConsumerState<_AppEffects>
     ref.listen(activeSemesterProvider, (_, __) => _onDataChanged());
     ref.listen(scheduleCoursesProvider, (_, __) => _onDataChanged());
     ref.listen(sectionTimesProvider, (_, __) => _onDataChanged());
-    ref.listen(reminderSettingsProvider, (_, __) => _onDataChanged());
+    ref.listen(reminderSettingsProvider, (prev, next) {
+      _onDataChanged(forceCancelReminder: prev?.enabled == true && !next.enabled);
+    });
 
     return widget.child;
   }
 
   /// 数据变化后的统一入口：刷新小组件 + 重排课前提醒（各自防抖）。
-  void _onDataChanged() {
+  void _onDataChanged({bool forceCancelReminder = false}) {
     _service?.scheduleUpdate();
-    _scheduleReminderRefresh();
+    _scheduleReminderRefresh(forceCancel: forceCancelReminder);
   }
 
-  void _scheduleReminderRefresh() {
+  bool _pendingForceCancel = false;
+
+  void _scheduleReminderRefresh({bool forceCancel = false}) {
+    if (forceCancel) _pendingForceCancel = true;
     _reminderDebounce?.cancel();
     _reminderDebounce = Timer(const Duration(milliseconds: 800), () {
-      _notificationService?.reschedule();
+      final shouldForceCancel = _pendingForceCancel;
+      _pendingForceCancel = false;
+      _notificationService?.reschedule(forceCancel: shouldForceCancel);
     });
   }
 

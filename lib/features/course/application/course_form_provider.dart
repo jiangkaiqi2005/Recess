@@ -24,7 +24,7 @@ bool isFullWeekCourseEdit(String? courseId) =>
 ///   填占位值 1，页面隐藏这两项，保存时写回 [FullWeekCourse]
 /// - 否则 → 返回属于当前激活学期的空白课程，周次默认填满整学期
 final courseInitialProvider =
-    FutureProvider.family<Course, String?>((ref, courseId) async {
+    FutureProvider.autoDispose.family<Course, String?>((ref, courseId) async {
   final courseRepo = ref.watch(courseRepositoryProvider);
   final semesterRepo = ref.watch(semesterRepositoryProvider);
 
