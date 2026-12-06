@@ -9,7 +9,7 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/core/widgets/load_failed_view.dart';
-import 'package:recess/features/schedule/domain/schedule_helpers.dart';
+import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'course_detail_sheet.dart';
@@ -25,6 +25,11 @@ const double _timeAxisWidth = 36.0;
 
 /// 表格底部在系统导航条之外额外留出的空白。
 const double _bottomGap = 24.0;
+
+const _cardBorderRadius = BorderRadius.all(Radius.circular(6));
+const _cardPadding = EdgeInsets.fromLTRB(5, 5, 4, 4);
+const double _cardVerticalPadding = 9.0;
+final Color _cardLocationColor = Colors.white.withValues(alpha: 0.9);
 
 /// 周视图课程表：左侧节次时间轴 + 右侧 7 天列，课程卡片按节次定位。
 /// 点击课程卡片弹出详情，长按进入编辑。
@@ -42,15 +47,17 @@ class WeekView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final coursesAsync = ref.watch(scheduleCoursesProvider);
+    final courseIndexAsync = ref.watch(courseWeekIndexProvider);
     final sectionTimes = ref.watch(sectionTimesProvider);
+    final maxTimedSection = ref.watch(maxTimedSectionProvider);
     // 只取一次当前日期，避免多次 DateTime.now() 在午夜边界不一致。
     final now = DateTime.now();
     final todayWeekday = now.weekday; // 1..7
 
+    final textScaler = MediaQuery.textScalerOf(context);
     // 节高随系统字号缩放（clamp 1.0–1.6）：大字号下自动加高避免挤压。
     final sectionHeight = _sectionHeight *
-        (MediaQuery.textScalerOf(context).scale(12) / 12).clamp(1.0, 1.6);
+        (textScaler.scale(12) / 12).clamp(1.0, 1.6);
 
     // 学期开学日期，用于推算选中周每天的实际日期。
     final semesterAsync = ref.watch(activeSemesterProvider);
@@ -61,11 +68,8 @@ class WeekView extends ConsumerWidget {
     final currentWeek = semester != null ? teachingWeekOf(semester, now) : null;
     final isCurrentWeek = currentWeek != null && currentWeek == selectedWeek;
 
-    final allFullWeek =
-        ref.watch(scheduleFullWeekCoursesProvider).valueOrNull ?? const [];
-    final weekFullWeek = allFullWeek
-        .where((c) => courseOnWeek(c.weeks, selectedWeek))
-        .toList();
+    final fullWeekIndex = ref.watch(fullWeekCourseIndexProvider);
+    final weekFullWeek = fullWeekIndex.forWeek(selectedWeek);
 
     return Column(
       children: [
@@ -84,43 +88,57 @@ class WeekView extends ConsumerWidget {
                   message: '课程数据没有读取出来，点击重试重新加载',
                   onRetry: () => _retryReload(ref),
                 )
-              : coursesAsync.when(
+              : courseIndexAsync.when(
                   loading: () => const Center(child: CircularProgressIndicator()),
                   error: (e, _) => LoadFailedView(
                     title: '课表加载失败',
                     message: '课程数据没有读取出来，点击重试重新加载',
                     onRetry: () => _retryReload(ref),
                   ),
-                  data: (allCourses) {
-                    final weekCourses = allCourses
-                        .where((c) => courseOnWeek(c.weeks, selectedWeek))
-                        .toList();
+                  data: (courseIndex) {
+                    final byDay = courseIndex.daysForWeek(selectedWeek);
 
-                    if (weekCourses.isEmpty) {
+                    if (byDay == null) {
                       // 只有整周课的周：全天行已经显示课程，这里不能再说“暂无课程”。
                       if (weekFullWeek.isNotEmpty) {
                         return const _NoSectionCoursesHint();
                       }
                       return _EmptyWeekHint(
-                        hasAnyCourses:
-                            allCourses.isNotEmpty || allFullWeek.isNotEmpty,
+                        hasAnyCourses: courseIndex.hasAnyCourses ||
+                            fullWeekIndex.hasAnyCourses,
                         onImport: onImport,
                         onWebViewImport: onWebViewImport,
                       );
                     }
 
-                    final byDay = <int, List<Course>>{
-                      for (var d = 1; d <= 7; d++) d: [],
-                    };
-                    for (final c in weekCourses) {
-                      byDay[c.dayOfWeek]?.add(c);
-                    }
-
-                    final sectionCount = visibleSectionCount(
-                      sectionTimes: sectionTimes,
-                      courses: allCourses,
+                    final sectionCount = math.max(
+                      maxTimedSection,
+                      courseIndex.maxCourseEndSection,
                     );
                     final totalHeight = sectionCount * sectionHeight;
+
+                    // 整页共享文字样式与行高，避免 20-35 张卡片逐一查询 Theme/MediaQuery 与嵌套 LayoutBuilder。
+                    final theme = Theme.of(context);
+                    final brightness = theme.brightness;
+                    final cardNameStyle = theme.textTheme.labelMedium!.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                      height: 1.25,
+                    );
+                    final cardLocationStyle = theme.textTheme.labelSmall?.copyWith(
+                      color: _cardLocationColor,
+                      fontWeight: FontWeight.w500,
+                    );
+                    final cardLineHeight =
+                        textScaler.scale(cardNameStyle.fontSize!) *
+                            cardNameStyle.height!;
+
+                    void handleTapCourse(Course course) =>
+                        showCourseDetailSheet(context, course, sectionTimes);
+                    void handleLongPressCourse(Course course) => context.push(
+                          '/course/edit',
+                          extra: course.id,
+                        );
 
                     return SingleChildScrollView(
                       key: const Key('week-view-vertical-scroll'),
@@ -129,37 +147,38 @@ class WeekView extends ConsumerWidget {
                       padding: EdgeInsets.only(
                         bottom: MediaQuery.paddingOf(context).bottom + _bottomGap,
                       ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _TimeAxis(
-                            sectionCount: sectionCount,
-                            sectionHeight: sectionHeight,
-                            sectionTimes: sectionTimes,
-                          ),
-                          Expanded(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: List.generate(7, (i) {
-                                final day = i + 1;
-                                return Expanded(
-                                  child: _DayColumn(
-                                    sectionHeight: sectionHeight,
-                                    courses: byDay[day]!,
-                                    totalHeight: totalHeight,
-                                    onTapCourse: (course) =>
-                                        showCourseDetailSheet(
-                                            context, course, sectionTimes),
-                                    onLongPressCourse: (course) => context.push(
-                                      '/course/edit',
-                                      extra: course.id,
-                                    ),
-                                  ),
-                                );
-                              }),
+                      child: RepaintBoundary(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _TimeAxis(
+                              sectionCount: sectionCount,
+                              sectionHeight: sectionHeight,
+                              sectionTimes: sectionTimes,
                             ),
-                          ),
-                        ],
+                            Expanded(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (var i = 0; i < 7; i++)
+                                    Expanded(
+                                      child: _DayColumn(
+                                        sectionHeight: sectionHeight,
+                                        courses: byDay[i],
+                                        totalHeight: totalHeight,
+                                        brightness: brightness,
+                                        cardNameStyle: cardNameStyle,
+                                        cardLocationStyle: cardLocationStyle,
+                                        cardLineHeight: cardLineHeight,
+                                        onTapCourse: handleTapCourse,
+                                        onLongPressCourse: handleLongPressCourse,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   },
@@ -427,10 +446,15 @@ class _TimeAxis extends StatelessWidget {
 }
 
 /// 单日列：按节次定位课程卡片，不画网格线。
+/// 由单列统一承接点击与长按，避免每张卡片各自创建 GestureRecognizer。
 class _DayColumn extends StatelessWidget {
   final List<Course> courses;
   final double sectionHeight;
   final double totalHeight;
+  final Brightness brightness;
+  final TextStyle cardNameStyle;
+  final TextStyle? cardLocationStyle;
+  final double cardLineHeight;
   final void Function(Course) onTapCourse;
   final void Function(Course) onLongPressCourse;
 
@@ -438,33 +462,72 @@ class _DayColumn extends StatelessWidget {
     required this.courses,
     required this.sectionHeight,
     required this.totalHeight,
+    required this.brightness,
+    required this.cardNameStyle,
+    required this.cardLocationStyle,
+    required this.cardLineHeight,
     required this.onTapCourse,
     required this.onLongPressCourse,
   });
 
+  Course? _hitCourse(double dy) {
+    // 逆序匹配与 Stack 绘制层级一致：后绘制（叠在上层）的课程优先命中。
+    for (var i = courses.length - 1; i >= 0; i--) {
+      final c = courses[i];
+      final top = (c.startSection - 1) * sectionHeight + _cardInset;
+      final bottom = (c.endSection) * sectionHeight - _cardInset;
+      if (dy >= top && dy <= bottom) return c;
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: totalHeight,
-      child: Stack(
-        children: courses.map((c) {
-          final top = (c.startSection - 1) * sectionHeight + _cardInset;
-          final height = (c.endSection - c.startSection + 1) * sectionHeight -
-              _cardInset * 2;
-          return Positioned(
-            key: ValueKey(c.id),
-            top: top,
-            left: _cardInset,
-            right: _cardInset,
-            height: height,
-            child: CourseCard(
-              key: ValueKey(c.id),
-              course: c,
-              onTap: () => onTapCourse(c),
-              onLongPress: () => onLongPressCourse(c),
-            ),
-          );
-        }).toList(),
+    if (courses.isEmpty) {
+      return SizedBox(height: totalHeight);
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTapUp: (details) {
+        final hit = _hitCourse(details.localPosition.dy);
+        if (hit != null) onTapCourse(hit);
+      },
+      onLongPressStart: (details) {
+        final hit = _hitCourse(details.localPosition.dy);
+        if (hit != null) onLongPressCourse(hit);
+      },
+      child: SizedBox(
+        height: totalHeight,
+        child: Stack(
+          children: [
+            for (final c in courses)
+              () {
+                final top = (c.startSection - 1) * sectionHeight + _cardInset;
+                final height =
+                    (c.endSection - c.startSection + 1) * sectionHeight -
+                        _cardInset * 2;
+                return Positioned(
+                  key: ValueKey(c.id),
+                  top: top,
+                  left: _cardInset,
+                  right: _cardInset,
+                  height: height,
+                  child: CourseCard(
+                    key: ValueKey(c.id),
+                    course: c,
+                    cardHeight: height,
+                    brightness: brightness,
+                    nameStyle: cardNameStyle,
+                    locationStyle: cardLocationStyle,
+                    lineHeight: cardLineHeight,
+                    handleGestures: false,
+                    onTap: () => onTapCourse(c),
+                    onLongPress: () => onLongPressCourse(c),
+                  ),
+                );
+              }(),
+          ],
+        ),
       ),
     );
   }
@@ -477,21 +540,97 @@ class CourseCard extends StatelessWidget {
   final Course course;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+  final double? cardHeight;
+  final Brightness? brightness;
+  final TextStyle? nameStyle;
+  final TextStyle? locationStyle;
+  final double? lineHeight;
+  final bool handleGestures;
+
   const CourseCard({
     super.key,
     required this.course,
     required this.onTap,
     required this.onLongPress,
+    this.cardHeight,
+    this.brightness,
+    this.nameStyle,
+    this.locationStyle,
+    this.lineHeight,
+    this.handleGestures = true,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final resolvedBrightness = brightness ?? Theme.of(context).brightness;
     final background = courseCardColor(
       Color(course.colorValue),
-      theme.brightness,
+      resolvedBrightness,
     );
     final location = course.location?.trim() ?? '';
+
+    Widget buildText(double availableHeight) {
+      final theme = nameStyle == null ? Theme.of(context) : null;
+      final resolvedNameStyle = nameStyle ??
+          theme!.textTheme.labelMedium!.copyWith(
+            color: Colors.white,
+            fontWeight: FontWeight.w600,
+            height: 1.25,
+          );
+      final resolvedLocationStyle = locationStyle ??
+          theme?.textTheme.labelSmall?.copyWith(
+            color: _cardLocationColor,
+            fontWeight: FontWeight.w500,
+          );
+      // 按卡片可用高度能容纳的行数截断，字号跟随系统缩放。
+      final resolvedLineHeight = lineHeight ??
+          MediaQuery.textScalerOf(context).scale(resolvedNameStyle.fontSize!) *
+              resolvedNameStyle.height!;
+      final maxLines =
+          math.max(1, (availableHeight / resolvedLineHeight).floor());
+      return Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: course.name),
+            if (location.isNotEmpty)
+              TextSpan(
+                text: '\n@$location',
+                style: resolvedLocationStyle,
+              ),
+          ],
+        ),
+        key: const Key('course-card-text'),
+        style: resolvedNameStyle,
+        maxLines: maxLines,
+        overflow: TextOverflow.clip,
+      );
+    }
+
+    final height = cardHeight;
+    final content = height != null
+        ? buildText(math.max(0.0, height - _cardVerticalPadding))
+        : LayoutBuilder(
+            builder: (context, constraints) => buildText(constraints.maxHeight),
+          );
+
+    Widget surface = DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: _cardBorderRadius,
+      ),
+      child: Padding(
+        padding: _cardPadding,
+        child: content,
+      ),
+    );
+    if (handleGestures) {
+      surface = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: surface,
+      );
+    }
 
     return Semantics(
       container: true,
@@ -499,52 +638,9 @@ class CourseCard extends StatelessWidget {
       excludeSemantics: true,
       label: _semanticLabel,
       hint: '点击查看详情，长按编辑',
-      child: Material(
-        color: background,
-        borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(5, 5, 4, 4),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final nameStyle = theme.textTheme.labelMedium!.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                  height: 1.25,
-                );
-                // 按卡片可用高度能容纳的行数截断，字号跟随系统缩放。
-                final lineHeight = MediaQuery.textScalerOf(context)
-                        .scale(nameStyle.fontSize!) *
-                    nameStyle.height!;
-                final maxLines =
-                    math.max(1, (constraints.maxHeight / lineHeight).floor());
-                return Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: course.name),
-                      if (location.isNotEmpty)
-                        TextSpan(
-                          text: '\n@$location',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: Colors.white.withValues(alpha: 0.9),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                    ],
-                  ),
-                  key: const Key('course-card-text'),
-                  style: nameStyle,
-                  maxLines: maxLines,
-                  overflow: TextOverflow.clip,
-                );
-              },
-            ),
-          ),
-        ),
-      ),
+      onTap: handleGestures ? null : onTap,
+      onLongPress: handleGestures ? null : onLongPress,
+      child: surface,
     );
   }
 
@@ -562,7 +658,9 @@ class CourseCard extends StatelessWidget {
   }
 }
 
-/// 色板使用已确认的主题色值；自定义颜色保留原来的白字可读性处理。
+final Map<int, Color> _customCourseColorCache = <int, Color>{};
+
+/// 色板使用已确认的主题色值；自定义颜色保留原来的白字可读性处理并缓存结果。
 Color courseCardColor(Color base, Brightness brightness) {
   final value = base.toARGB32();
   if (AppConstants.coursePaletteIndex(value) != null) {
@@ -571,6 +669,10 @@ Color courseCardColor(Color base, Brightness brightness) {
       dark: brightness == Brightness.dark,
     ));
   }
+  final cacheKey = (value << 1) | (brightness == Brightness.dark ? 1 : 0);
+  final cached = _customCourseColorCache[cacheKey];
+  if (cached != null) return cached;
+
   var hsl = HSLColor.fromColor(base);
   var color = base;
   while (_contrastWithWhite(color) < 3.0 && hsl.lightness > 0) {
@@ -580,6 +682,10 @@ Color courseCardColor(Color base, Brightness brightness) {
   if (brightness == Brightness.dark) {
     color = hsl.withLightness(hsl.lightness * 0.82).toColor();
   }
+  if (_customCourseColorCache.length >= 64) {
+    _customCourseColorCache.clear();
+  }
+  _customCourseColorCache[cacheKey] = color;
   return color;
 }
 

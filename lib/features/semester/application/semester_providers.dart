@@ -13,7 +13,7 @@ final activeSemesterProvider = FutureProvider<Semester?>((ref) async {
 
 /// 全部学期列表（学期管理页使用）。
 /// 激活学期置顶，其余按开学日期倒序排列。
-final semestersProvider = FutureProvider<List<Semester>>((ref) async {
+final semestersProvider = FutureProvider.autoDispose<List<Semester>>((ref) async {
   final repo = ref.watch(semesterRepositoryProvider);
   // 等待激活学期加载完成，确保首次排序正确
   final active = await ref.watch(activeSemesterProvider.future);

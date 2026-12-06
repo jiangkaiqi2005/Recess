@@ -20,7 +20,7 @@ class UpdateCheckException implements Exception {
 
 /// 从公开 GitHub Release 获取最新 Android APK 与其 SHA-256。
 class GitHubReleaseRepository {
-  final http.Client _client;
+  final http.Client? _injectedClient;
   final String? _abi;
   final Uri? _mirrorBase;
 
@@ -30,24 +30,38 @@ class GitHubReleaseRepository {
     String updateBaseUrl = const String.fromEnvironment(
       'RECESS_UPDATE_BASE_URL',
     ),
-  }) : _client = client ?? http.Client(),
+  }) : _injectedClient = client,
        _abi = abi ?? _currentAbi(),
        _mirrorBase = _parseMirrorBase(updateBaseUrl);
 
   Future<AppRelease> fetchLatestRelease() async {
-    final mirror = _mirrorBase;
-    if (mirror != null) {
-      try {
-        return await _fetchRelease(mirror.resolve('latest.json'), mirror: true);
-      } on Exception {
-        // 镜像未配置完成、离线或清单损坏时仍能从 GitHub 更新。
+    final ownedClient = _injectedClient == null ? http.Client() : null;
+    final client = _injectedClient ?? ownedClient!;
+    try {
+      final mirror = _mirrorBase;
+      if (mirror != null) {
+        try {
+          return await _fetchRelease(
+            client,
+            mirror.resolve('latest.json'),
+            mirror: true,
+          );
+        } on Exception {
+          // 镜像未配置完成、离线或清单损坏时仍能从 GitHub 更新。
+        }
       }
+      return await _fetchRelease(client, Uri.parse(_latestReleaseUrl));
+    } finally {
+      ownedClient?.close();
     }
-    return _fetchRelease(Uri.parse(_latestReleaseUrl));
   }
 
-  Future<AppRelease> _fetchRelease(Uri url, {bool mirror = false}) async {
-    final response = await _client
+  Future<AppRelease> _fetchRelease(
+    http.Client client,
+    Uri url, {
+    bool mirror = false,
+  }) async {
+    final response = await client
         .get(
           url,
           headers: const {
@@ -84,7 +98,11 @@ class GitHubReleaseRepository {
     final apk = _selectApk(assets, _abi, tagName);
     final checksum =
         apk.sha256 ??
-        await _fetchChecksum(_selectChecksum(assets, apk.name).url, apk.name);
+        await _fetchChecksum(
+          client,
+          _selectChecksum(assets, apk.name).url,
+          apk.name,
+        );
     final downloadUrl =
         _mirrorBase?.resolve(
           '${Uri.encodeComponent(tagName)}/${Uri.encodeComponent(apk.name)}',
@@ -112,8 +130,12 @@ class GitHubReleaseRepository {
     }
   }
 
-  Future<String> _fetchChecksum(Uri url, String apkName) async {
-    final response = await _client
+  Future<String> _fetchChecksum(
+    http.Client client,
+    Uri url,
+    String apkName,
+  ) async {
+    final response = await client
         .get(url, headers: const {'User-Agent': 'Recess-Android-Updater'})
         .timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) {
@@ -137,7 +159,7 @@ class GitHubReleaseRepository {
     throw const UpdateCheckException('安装包的 SHA-256 校验值无效或未匹配当前 APK');
   }
 
-  void close() => _client.close();
+  void close() => _injectedClient?.close();
 }
 
 class _ReleaseAsset {

@@ -184,41 +184,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('翻页用缩放和背景色遮罩淡化，静止页不加效果', (tester) async {
+  testWidgets('翻页用背景色遮罩淡化且不缩放重绘字形，静止页不加效果', (tester) async {
     await pumpSchedule(tester);
     final background = Theme.of(tester.element(find.byType(PageView)))
         .scaffoldBackgroundColor;
     final pageView = tester.widget<PageView>(find.byType(PageView));
-    final currentPage = find.descendant(
-      of: find.byType(PageView),
-      matching: find.byWidgetPredicate((widget) =>
-          widget is AnimatedBuilder &&
-          widget.child is WeekView &&
-          (widget.child as WeekView).selectedWeek == 3),
-    );
-    final scale = find.descendant(
-      of: currentPage,
-      matching: find.ancestor(
-        of: find.byKey(const ValueKey(3)),
-        matching: find.byType(Transform),
-      ),
-    );
+    final currentWeek = find.byKey(const ValueKey(3));
+    final currentPage = find.ancestor(
+      of: currentWeek,
+      matching: find.byType(Stack),
+    ).first;
     final mask = find.descendant(
       of: currentPage,
       matching: find.byType(ColoredBox),
     );
-    expect(tester.widget<Transform>(scale).transform.isIdentity(), isTrue);
     expect(mask, findsNothing);
 
     await tester.drag(find.byType(PageView), const Offset(-120, 0));
     await tester.pump(const Duration(milliseconds: 16));
 
-    expect(currentPage, findsOneWidget);
+    expect(currentWeek, findsOneWidget);
     final distance = (pageView.controller!.page! - 2).abs();
     expect(distance, inExclusiveRange(0, 1));
-    final transform = tester.widget<Transform>(scale).transform;
-    expect(transform.entry(0, 0), closeTo(1 - distance * 0.012, 0.000001));
-    expect(transform.entry(1, 1), closeTo(1 - distance * 0.012, 0.000001));
+    // 滑动过程中不应对周视图施加缩放矩阵，避免 Impeller 重建字形图集。
+    final transforms = find.descendant(
+      of: find.byType(PageView),
+      matching: find.ancestor(
+        of: currentWeek,
+        matching: find.byType(Transform),
+      ),
+    );
+    for (final t in tester.widgetList<Transform>(transforms)) {
+      expect(t.transform.isIdentity(), isTrue);
+    }
     final color = tester.widget<ColoredBox>(mask).color;
     expect(color.withValues(alpha: 1), background.withValues(alpha: 1));
     expect(color.a, closeTo(distance * 0.08, 0.000001));
@@ -233,8 +231,7 @@ void main() {
       findsNothing,
     );
     await tester.pumpAndSettle();
-    expect(currentPage, findsOneWidget);
-    expect(tester.widget<Transform>(scale).transform.isIdentity(), isTrue);
+    expect(currentWeek, findsOneWidget);
     expect(mask, findsNothing);
     expect(tester.takeException(), isNull);
   });

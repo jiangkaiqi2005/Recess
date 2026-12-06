@@ -43,14 +43,24 @@ open class CourseWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == WidgetRefreshScheduler.ACTION_REFRESH) {
             val appWidgetManager = AppWidgetManager.getInstance(context)
+            var sharedSelection: WidgetSelection? = null
             for (provider in providers()) {
                 val appWidgetIds = appWidgetManager.getAppWidgetIds(
                     ComponentName(context, provider.javaClass)
                 )
                 if (appWidgetIds.isNotEmpty()) {
-                    provider.onUpdate(context, appWidgetManager, appWidgetIds)
+                    val selection = sharedSelection ?: loadSelection(context).also {
+                        sharedSelection = it
+                    }
+                    provider.updateWidgetsWithSelection(
+                        context,
+                        appWidgetManager,
+                        appWidgetIds,
+                        selection
+                    )
                 }
             }
+            sharedSelection?.let { WidgetRefreshScheduler.schedule(context, it.nextRefresh) }
             return
         }
         super.onReceive(context, intent)
@@ -61,24 +71,47 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        if (appWidgetIds.isEmpty()) return
+        val selection = loadSelection(context)
+        updateWidgetsWithSelection(context, appWidgetManager, appWidgetIds, selection)
+        // 每次渲染后安排下一次上下课/零点刷新；上面已显式通知数据变化，
+        // 闹钟触发时 onReceive 会重新渲染并再次安排，不会越积越多。
+        WidgetRefreshScheduler.schedule(context, selection.nextRefresh)
+    }
+
+    private fun loadSelection(context: Context): WidgetSelection {
+        val data = WidgetData.load(context)
+        return WidgetSelector.select(
+            now = LocalDateTime.now(),
+            occurrences = data.occurrences,
+            days = data.days,
+            loaded = data.loaded
+        )
+    }
+
+    private fun updateWidgetsWithSelection(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+        selection: WidgetSelection
+    ) {
+        val launchIntent = launchAppIntent(context)
         for (appWidgetId in appWidgetIds) {
-            updateAppWidget(context, appWidgetManager, appWidgetId)
+            updateAppWidget(context, appWidgetManager, appWidgetId, selection, launchIntent)
+        }
+        // 仅今日列表可见时才通知 RemoteViewsService 刷新，避免无课/下一节态下重复解析整学期 JSON。
+        if (selection.mode == WidgetDisplayMode.TODAY) {
+            appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list)
         }
     }
 
     private fun updateAppWidget(
         context: Context,
         appWidgetManager: AppWidgetManager,
-        appWidgetId: Int
+        appWidgetId: Int,
+        selection: WidgetSelection,
+        launchIntent: PendingIntent
     ) {
-        val data = WidgetData.load(context)
-        val selection = WidgetSelector.select(
-            now = LocalDateTime.now(),
-            occurrences = data.occurrences,
-            days = data.days,
-            loaded = data.loaded
-        )
-
         val views = RemoteViews(context.packageName, layoutId)
         views.setTextViewText(R.id.widget_title, selection.title)
         views.setRemoteAdapter(
@@ -89,9 +122,8 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         // 条目本身只带 fill-in Intent，点击模板负责拉起 App 的课表页。
         // 模板是不可变 PendingIntent，系统会忽略 fill-in Intent 的附加数据，
         // 但条目点击依然会执行模板；这一票不需要深链，所以不改用 FLAG_MUTABLE。
-        views.setPendingIntentTemplate(R.id.widget_list, launchAppIntent(context))
+        views.setPendingIntentTemplate(R.id.widget_list, launchIntent)
         // 根布局、兜底条目与空状态点击都拉起 App 的课表页。
-        val launchIntent = launchAppIntent(context)
         views.setOnClickPendingIntent(android.R.id.background, launchIntent)
         views.setOnClickPendingIntent(R.id.widget_item_root, launchIntent)
         views.setOnClickPendingIntent(R.id.widget_empty, launchIntent)
@@ -127,15 +159,6 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         }
 
         appWidgetManager.updateAppWidget(appWidgetId, views)
-        // RemoteViewsService 的列表有独立缓存，渲染后必须显式通知数据变化，
-        // 否则改课、切学期后列表仍显示旧条目。
-        appWidgetManager.notifyAppWidgetViewDataChanged(
-            intArrayOf(appWidgetId),
-            R.id.widget_list
-        )
-        // 每次渲染后安排下一次上下课/零点刷新；上面已显式通知数据变化，
-        // 闹钟触发时 onReceive 会重新渲染并再次安排，不会越积越多。
-        WidgetRefreshScheduler.schedule(context, selection.nextRefresh)
     }
 
     /** 兜底条目与列表条目同构：色条 + 课程名 / 时间段 / 地点，不能滚动。 */

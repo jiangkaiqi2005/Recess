@@ -47,15 +47,16 @@ void main() {
     final semantics = tester.ensureSemantics();
     await pumpCard(tester, size: const Size(42, 104));
 
-    final material = tester.widget<Material>(
+    final decorated = tester.widget<DecoratedBox>(
       find.descendant(
         of: find.byType(CourseCard),
-        matching: find.byType(Material),
+        matching: find.byType(DecoratedBox),
       ),
     );
-    expect(material.color, const Color(0xFF4399F1));
-    expect(material.borderRadius, BorderRadius.circular(6));
-    expect(material.shape, isNull);
+    final box = decorated.decoration as BoxDecoration;
+    expect(box.color, const Color(0xFF4399F1));
+    expect(box.borderRadius, BorderRadius.circular(6));
+    expect(box.shape, BoxShape.rectangle);
 
     final text = tester.widget<Text>(find.byKey(const Key('course-card-text')));
     final span = text.textSpan! as TextSpan;
@@ -137,14 +138,15 @@ void main() {
           ),
         );
         await tester.pump();
-        final material = tester.widget<Material>(
+        final decorated = tester.widget<DecoratedBox>(
           find.descendant(
             of: find.byType(CourseCard),
-            matching: find.byType(Material),
+            matching: find.byType(DecoratedBox),
           ),
         );
+        final box = decorated.decoration as BoxDecoration;
         expect(
-          material.color,
+          box.color,
           Color(
             brightness == Brightness.dark
                 ? dark[index]

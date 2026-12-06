@@ -329,4 +329,37 @@ void main() {
       '无钟点后',
     ]);
   });
+
+  test('同日数据无变化时跳过重复写入与小组件广播，跨天或改课后重新写入', () async {
+    var saveCount = 0;
+    var updateCount = 0;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      final arguments = call.arguments as Map;
+      if (call.method == 'saveWidgetData') {
+        saveCount++;
+        saved[arguments['id'] as String] = arguments['data'];
+      } else if (call.method == 'updateWidget') {
+        updateCount++;
+        widgetNames.add(arguments['android'] as String);
+      }
+      return true;
+    });
+
+    await upsertAndUpdate([course('今天')]);
+    expect(saveCount, 3);
+    expect(updateCount, 5);
+
+    // 同日无变化：不重复写入 SharedPreferences，也不广播刷新。
+    await container.read(widgetServiceProvider).updateWidget();
+    expect(saveCount, 3);
+    expect(updateCount, 5);
+
+    // 跨到次日：重新写入并广播。
+    now = DateTime(2026, 9, 18, 0, 1);
+    await container.read(widgetServiceProvider).updateWidget();
+    expect(saveCount, 6);
+    expect(updateCount, 10);
+  });
 }

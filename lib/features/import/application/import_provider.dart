@@ -190,6 +190,7 @@ class ImportNotifier extends StateNotifier<ImportState> {
         status: ImportStatus.done,
         importedCount: count,
         courses: const [],
+        platforms: const {},
       );
     } catch (e) {
       state = state.copyWith(

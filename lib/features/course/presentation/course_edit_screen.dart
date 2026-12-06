@@ -33,14 +33,13 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
     final isCopy = widget.courseId?.startsWith('copy:') ?? false;
     final isEdit = widget.courseId != null && widget.courseId!.isNotEmpty && !isCopy;
     final fullWeek = isFullWeekCourseEdit(widget.courseId);
-    final hasChanges = _hasUnsavedChanges();
     // 平台区块在列表底部，首帧可能不在屏内而未构建；由页面持有平台表单，
     // 避免 autoDispose 在 init 解析期间回收它，滚到区块时拿到空白的新实例。
     ref.watch(coursePlatformsFormProvider.notifier);
 
-    return PopScope<Object?>(
-      // 路由级退出保护：关闭按钮、系统返回键与返回手势都经过这里。
-      canPop: !hasChanges,
+    return _CourseEditPopScope(
+      initialCourse: _initialCourse,
+      initialPlatforms: _initialPlatforms,
       onPopInvokedWithResult: _handlePopInvoked,
       child: Scaffold(
         appBar: AppBar(
@@ -103,19 +102,6 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  /// 草稿与初始快照是否存在实际差异（平台基线在解析完成后才有）。
-  bool _hasUnsavedChanges() {
-    final initial = _initialCourse;
-    final initialPlatforms = _initialPlatforms;
-    if (initial == null || initialPlatforms == null) return false;
-    return hasUnsavedCourseChanges(
-      draft: ref.watch(courseFormProvider),
-      initial: initial,
-      platforms: ref.watch(coursePlatformsFormProvider),
-      initialPlatforms: initialPlatforms,
     );
   }
 
@@ -246,11 +232,7 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
 
   @override
   Widget build(BuildContext context) {
-    final course = ref.watch(courseFormProvider);
-    final semester = ref.watch(activeSemesterProvider);
-    final totalWeeks = semester.whenOrNull(data: (s) => s?.totalWeeks) ?? 18;
-    final theme = Theme.of(context);
-
+    // 各个交互区块用 Consumer + select 独立订阅自身字段，输入文字时不重建整个表单。
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -283,143 +265,23 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
           ),
           textInputAction: TextInputAction.next,
         ),
-        if (!widget.fullWeek) ...[
-          const SizedBox(height: 20),
-          const _FieldLabel('星期'),
-          Wrap(
-            spacing: 8,
-            children: List.generate(7, (i) {
-              final day = i + 1;
-              final selected = course.dayOfWeek == day;
-              return ChoiceChip(
-                label: Text('周${AppConstants.weekdayLabels[i]}'),
-                selected: selected,
-                onSelected: (_) =>
-                    ref.read(courseFormProvider.notifier).setDayOfWeek(day),
-              );
-            }),
-          ),
-          const SizedBox(height: 20),
-          const _FieldLabel('节次'),
-          Row(
-            children: [
-              Expanded(
-                child: _SectionDropdown(
-                  label: '起始',
-                  value: course.startSection,
-                  sectionTimes: ref.watch(sectionTimesProvider),
-                  onChanged: (v) =>
-                      ref.read(courseFormProvider.notifier).setStartSection(v!),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _SectionDropdown(
-                  label: '结束',
-                  value: course.endSection,
-                  sectionTimes: ref.watch(sectionTimesProvider),
-                  onChanged: (v) =>
-                      ref.read(courseFormProvider.notifier).setEndSection(v!),
-                ),
-              ),
-            ],
-          ),
+        if (!widget.fullWeek) ...const [
+          SizedBox(height: 20),
+          _FieldLabel('星期'),
+          _DaySelector(),
+          SizedBox(height: 20),
+          _FieldLabel('节次'),
+          _SectionSelector(),
         ],
         const SizedBox(height: 20),
         const _FieldLabel('上课周次'),
-        Wrap(
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .setAllWeeks(List.generate(totalWeeks, (i) => i + 1)),
-              child: const Text('全选'),
-            ),
-            TextButton(
-              onPressed: () =>
-                  ref.read(courseFormProvider.notifier).clearWeeks(),
-              child: const Text('清空'),
-            ),
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .setOddWeeks(totalWeeks),
-              child: const Text('单周'),
-            ),
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .setEvenWeeks(totalWeeks),
-              child: const Text('双周'),
-            ),
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .invertWeeks(totalWeeks),
-              child: const Text('反选'),
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            const Spacer(),
-            Text('已选 ${course.weeks.length} 周',
-                style: theme.textTheme.labelSmall),
-          ],
-        ),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: List.generate(totalWeeks, (i) {
-            final w = i + 1;
-            final selected = course.weeks.contains(w);
-            return FilterChip(
-              label: Text('$w'),
-              selected: selected,
-              onSelected: (_) =>
-                  ref.read(courseFormProvider.notifier).toggleWeek(w),
-            );
-          }),
-        ),
+        const _WeeksSelector(),
         const SizedBox(height: 20),
         const _FieldLabel('卡片颜色'),
-        Wrap(
-          spacing: 10,
-          children: AppConstants.coursePalette.map((c) {
-            final selected =
-                AppConstants.courseDisplayColor(course.colorValue) == c;
-            return InkWell(
-              onTap: () {
-                ref.read(courseFormProvider.notifier).setColor(c);
-              },
-              child: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: Color(AppConstants.courseDisplayColor(
-                    c,
-                    dark: theme.brightness == Brightness.dark,
-                  )),
-                  shape: BoxShape.circle,
-                  border: selected
-                      ? Border.all(
-                          color: theme.colorScheme.onSurface,
-                          width: 2,
-                        )
-                      : null,
-                ),
-                child: selected
-                    ? const Icon(Icons.check, color: Colors.white, size: 18)
-                    : null,
-              ),
-            );
-          }).toList(),
-        ),
-        if (!widget.fullWeek) ...[
-          const SizedBox(height: 20),
-          _PlatformSection(courseName: course.name.trim()),
+        const _ColorSelector(),
+        if (!widget.fullWeek) ...const [
+          SizedBox(height: 20),
+          _PlatformSection(),
         ],
         const SizedBox(height: 20),
         const _FieldLabel('备注'),
@@ -486,15 +348,224 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
   }
 }
 
+/// 路由级退出保护封装：仅自身订阅草稿差异，避免每次输入重建整个 Scaffold 与表单。
+class _CourseEditPopScope extends ConsumerWidget {
+  final Course? initialCourse;
+  final List<CoursePlatform>? initialPlatforms;
+  final PopInvokedWithResultCallback<Object?> onPopInvokedWithResult;
+  final Widget child;
+
+  const _CourseEditPopScope({
+    required this.initialCourse,
+    required this.initialPlatforms,
+    required this.onPopInvokedWithResult,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final initial = initialCourse;
+    final baselinePlatforms = initialPlatforms;
+    final hasChanges = initial != null &&
+        baselinePlatforms != null &&
+        hasUnsavedCourseChanges(
+          draft: ref.watch(courseFormProvider),
+          initial: initial,
+          platforms: ref.watch(coursePlatformsFormProvider),
+          initialPlatforms: baselinePlatforms,
+        );
+    return PopScope<Object?>(
+      // 路由级退出保护：关闭按钮、系统返回键与返回手势都经过这里。
+      canPop: !hasChanges,
+      onPopInvokedWithResult: onPopInvokedWithResult,
+      child: child,
+    );
+  }
+}
+
+class _DaySelector extends ConsumerWidget {
+  const _DaySelector();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final dayOfWeek = ref.watch(courseFormProvider.select((c) => c.dayOfWeek));
+    return Wrap(
+      spacing: 8,
+      children: List.generate(7, (i) {
+        final day = i + 1;
+        return ChoiceChip(
+          label: Text('周${AppConstants.weekdayLabels[i]}'),
+          selected: dayOfWeek == day,
+          onSelected: (_) =>
+              ref.read(courseFormProvider.notifier).setDayOfWeek(day),
+        );
+      }),
+    );
+  }
+}
+
+class _SectionSelector extends ConsumerWidget {
+  const _SectionSelector();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (startSection, endSection) = ref.watch(
+      courseFormProvider.select((c) => (c.startSection, c.endSection)),
+    );
+    final sectionTimes = ref.watch(sectionTimesProvider);
+    return Row(
+      children: [
+        Expanded(
+          child: _SectionDropdown(
+            label: '起始',
+            value: startSection,
+            sectionTimes: sectionTimes,
+            onChanged: (v) =>
+                ref.read(courseFormProvider.notifier).setStartSection(v!),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _SectionDropdown(
+            label: '结束',
+            value: endSection,
+            sectionTimes: sectionTimes,
+            onChanged: (v) =>
+                ref.read(courseFormProvider.notifier).setEndSection(v!),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WeeksSelector extends ConsumerWidget {
+  const _WeeksSelector();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final weeks = ref.watch(courseFormProvider.select((c) => c.weeks));
+    final totalWeeks = ref.watch(
+      activeSemesterProvider.select(
+        (s) => s.whenOrNull(data: (sem) => sem?.totalWeeks) ?? 18,
+      ),
+    );
+    final theme = Theme.of(context);
+    final weekSet = weeks.toSet();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            TextButton(
+              onPressed: () => ref
+                  .read(courseFormProvider.notifier)
+                  .setAllWeeks(List.generate(totalWeeks, (i) => i + 1)),
+              child: const Text('全选'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  ref.read(courseFormProvider.notifier).clearWeeks(),
+              child: const Text('清空'),
+            ),
+            TextButton(
+              onPressed: () => ref
+                  .read(courseFormProvider.notifier)
+                  .setOddWeeks(totalWeeks),
+              child: const Text('单周'),
+            ),
+            TextButton(
+              onPressed: () => ref
+                  .read(courseFormProvider.notifier)
+                  .setEvenWeeks(totalWeeks),
+              child: const Text('双周'),
+            ),
+            TextButton(
+              onPressed: () => ref
+                  .read(courseFormProvider.notifier)
+                  .invertWeeks(totalWeeks),
+              child: const Text('反选'),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            const Spacer(),
+            Text('已选 ${weeks.length} 周', style: theme.textTheme.labelSmall),
+          ],
+        ),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: List.generate(totalWeeks, (i) {
+            final w = i + 1;
+            return FilterChip(
+              label: Text('$w'),
+              selected: weekSet.contains(w),
+              onSelected: (_) =>
+                  ref.read(courseFormProvider.notifier).toggleWeek(w),
+            );
+          }),
+        ),
+      ],
+    );
+  }
+}
+
+class _ColorSelector extends ConsumerWidget {
+  const _ColorSelector();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorValue =
+        ref.watch(courseFormProvider.select((c) => c.colorValue));
+    final theme = Theme.of(context);
+    final displayColor = AppConstants.courseDisplayColor(colorValue);
+    return Wrap(
+      spacing: 10,
+      children: AppConstants.coursePalette.map((c) {
+        final selected = displayColor == c;
+        return InkWell(
+          onTap: () {
+            ref.read(courseFormProvider.notifier).setColor(c);
+          },
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Color(AppConstants.courseDisplayColor(
+                c,
+                dark: theme.brightness == Brightness.dark,
+              )),
+              shape: BoxShape.circle,
+              border: selected
+                  ? Border.all(
+                      color: theme.colorScheme.onSurface,
+                      width: 2,
+                    )
+                  : null,
+            ),
+            child: selected
+                ? const Icon(Icons.check, color: Colors.white, size: 18)
+                : null,
+          ),
+        );
+      }).toList(),
+    );
+  }
+}
+
 /// 「课程平台」区块：列表 + 添加/编辑/删除。改动随页面「保存」一起持久化。
 class _PlatformSection extends ConsumerWidget {
-  final String courseName;
-
-  const _PlatformSection({required this.courseName});
+  const _PlatformSection();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final courseName =
+        ref.watch(courseFormProvider.select((c) => c.name.trim()));
     final platforms = ref.watch(coursePlatformsFormProvider);
     final notifier = ref.read(coursePlatformsFormProvider.notifier);
 

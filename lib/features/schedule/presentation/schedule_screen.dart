@@ -29,6 +29,12 @@ class ScheduleScreen extends ConsumerStatefulWidget {
 class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   /// 周次分页控制器（页索引 = 周次 - 1）。
   late PageController _pageController;
+  bool _pageSyncScheduled = false;
+  int? _lastTotalWeeks;
+
+  void _openImport() => context.push('/import');
+
+  void _openWebViewImport() => context.push('/import/webview');
 
   @override
   void initState() {
@@ -51,16 +57,23 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     // 开学前或学期已结束时没有可翻到的「本周」，不显示后缀与「回到本周」。
     final currentWeek = semester == null ? null : teachingWeekOf(semester, now);
     final theme = Theme.of(context);
+    final scaffoldBg = theme.scaffoldBackgroundColor;
     // 顶栏高度随系统字号缩放，避免两行标题在大字号下被挤压。
     final textScale =
         (MediaQuery.textScalerOf(context).scale(12) / 12).clamp(1.0, 1.6);
 
+    final totalWeeksChanged = _lastTotalWeeks != totalWeeks;
+    _lastTotalWeeks = totalWeeks;
+
     // 外部周次变化（异步首屏定位、深链跳转等）时对齐分页位置。
-    // 每次 build 后也兜底同步，覆盖 Provider 在 PageView 挂载前完成初始化的竞态。
+    // 每次 build 后也兜底同步，覆盖 Provider 在 PageView 挂载前完成初始化或总周数缩短的竞态。
     ref.listen<int>(selectedWeekProvider, (prev, next) {
-      _schedulePageSync(next);
+      _schedulePageSync(next, force: true);
     });
-    _schedulePageSync(ref.read(selectedWeekProvider));
+    _schedulePageSync(
+      ref.read(selectedWeekProvider),
+      force: totalWeeksChanged,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -217,46 +230,46 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         },
         itemBuilder: (context, index) {
           final week = index + 1;
-          // 用背景色遮罩淡化页面，避免 Opacity 给整页开离屏图层。
-          // WeekView 作为 child 复用，不随手势每帧重建。
-          return AnimatedBuilder(
-            animation: _pageController,
-            child: WeekView(
-              key: ValueKey(week),
-              selectedWeek: week,
-              onImport: () => context.push('/import'),
-              onWebViewImport: () => context.push('/import/webview'),
-            ),
-            builder: (context, child) {
-              var currentPage = index.toDouble();
-              if (_pageController.hasClients &&
-                  _pageController.position.hasContentDimensions) {
-                currentPage = _pageController.page ?? currentPage;
-              }
-              final distance =
-                  (currentPage - index).abs().clamp(0.0, 1.0).toDouble();
-              // 保持祖先结构不变，避免拖动起落时重建周视图并丢失滚动位置。
-              return Transform.scale(
-                scale: 1 - distance * 0.012,
-                alignment: Alignment.center,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    child!,
-                    if (distance > 0)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: ColoredBox(
-                            color: Theme.of(context)
-                                .scaffoldBackgroundColor
-                                .withValues(alpha: distance * 0.08),
-                          ),
-                        ),
-                      ),
-                  ],
+          // 仅用背景色遮罩淡化页面：既避免 Opacity 开离屏图层，也避免 Transform.scale
+          // 随手势连续改变缩放矩阵导致 Impeller 每帧重建中文字形图集（CreateGlyphAtlas）
+          // 造成 GPU 掉帧与 Native/Graphics 内存上涨；AnimatedBuilder 只包遮罩层，
+          // 滑动帧完全不触发 WeekView 重建。
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              RepaintBoundary(
+                child: WeekView(
+                  key: ValueKey(week),
+                  selectedWeek: week,
+                  onImport: _openImport,
+                  onWebViewImport: _openWebViewImport,
                 ),
-              );
-            },
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _pageController,
+                    builder: (context, _) {
+                      var currentPage = index.toDouble();
+                      if (_pageController.hasClients &&
+                          _pageController.position.hasContentDimensions) {
+                        currentPage = _pageController.page ?? currentPage;
+                      }
+                      final distance = (currentPage - index)
+                          .abs()
+                          .clamp(0.0, 1.0)
+                          .toDouble();
+                      if (distance == 0) return const SizedBox.shrink();
+                      return ColoredBox(
+                        color: scaffoldBg.withValues(
+                          alpha: distance * 0.08,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),
@@ -365,12 +378,22 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
     );
   }
 
-  void _schedulePageSync(int week) {
+  void _schedulePageSync(int week, {bool force = false}) {
+    final target = week - 1;
+    if (!force &&
+        _pageController.hasClients &&
+        _pageController.position.hasContentDimensions &&
+        (_pageController.page ?? target).round() == target) {
+      return;
+    }
+    if (_pageSyncScheduled) return;
+    _pageSyncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pageSyncScheduled = false;
       if (!mounted || !_pageController.hasClients) return;
-      final target = week - 1;
-      if ((_pageController.page ?? target).round() != target) {
-        _pageController.jumpToPage(target);
+      final latestTarget = ref.read(selectedWeekProvider) - 1;
+      if ((_pageController.page ?? latestTarget).round() != latestTarget) {
+        _pageController.jumpToPage(latestTarget);
       }
     });
   }

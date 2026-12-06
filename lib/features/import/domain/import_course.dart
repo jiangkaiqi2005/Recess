@@ -125,8 +125,15 @@ class ImportCourse {
   /// 周次摘要（如「1-18周」或「1,3,5周」）。
   String get weekLabel {
     if (weeks.isEmpty) return '未排周次';
-    final sorted = [...weeks]..sort();
-    if (sorted.length == 1) return '第${sorted.first}周';
+    if (weeks.length == 1) return '第${weeks.first}周';
+    var alreadySorted = true;
+    for (var i = 1; i < weeks.length; i++) {
+      if (weeks[i] < weeks[i - 1]) {
+        alreadySorted = false;
+        break;
+      }
+    }
+    final sorted = alreadySorted ? weeks : ([...weeks]..sort());
     if (sorted.last - sorted.first == sorted.length - 1) {
       return '${sorted.first}-${sorted.last}周';
     }
@@ -182,24 +189,114 @@ bool conflictsWithCourse(ImportCourse a, Course b) =>
     );
 
 /// 返回存在时间冲突的已选课程名称集合（内部冲突 + 与现有课表冲突）。
+///
+/// 按星期分桶并用 60 位周次位图求交集，避免预览勾选时的 O(N²·W²) 线性扫描。
 Set<String> conflictNames(List<ImportCourse> courses, List<Course> existing) {
-  final selected = courses.where((c) => c.selected).toList();
+  final selectedByDay = <int, List<_ConflictSlot>>{};
+  for (final c in courses) {
+    if (!c.selected || c.fullWeek) continue;
+    selectedByDay
+        .putIfAbsent(c.dayOfWeek, () => <_ConflictSlot>[])
+        .add(_ConflictSlot.fromImport(c));
+  }
+  if (selectedByDay.isEmpty) return <String>{};
+
+  final existingByDay = <int, List<_ConflictSlot>>{};
+  for (final e in existing) {
+    if (!selectedByDay.containsKey(e.dayOfWeek)) continue;
+    existingByDay
+        .putIfAbsent(e.dayOfWeek, () => <_ConflictSlot>[])
+        .add(_ConflictSlot.fromCourse(e));
+  }
+
   final names = <String>{};
-  for (var i = 0; i < selected.length; i++) {
-    for (var j = i + 1; j < selected.length; j++) {
-      if (coursesConflict(selected[i], selected[j])) {
-        names
-          ..add(selected[i].name)
-          ..add(selected[j].name);
+  for (final entry in selectedByDay.entries) {
+    final selected = entry.value;
+    final dayExisting = existingByDay[entry.key];
+    for (var i = 0; i < selected.length; i++) {
+      final a = selected[i];
+      for (var j = i + 1; j < selected.length; j++) {
+        final b = selected[j];
+        if (names.contains(a.name) && names.contains(b.name)) continue;
+        if (a.overlaps(b)) {
+          names
+            ..add(a.name)
+            ..add(b.name);
+        }
       }
-    }
-    for (final e in existing) {
-      if (conflictsWithCourse(selected[i], e)) {
-        names.add(selected[i].name);
+      if (dayExisting != null && !names.contains(a.name)) {
+        for (final e in dayExisting) {
+          if (a.overlaps(e)) {
+            names.add(a.name);
+            break;
+          }
+        }
       }
     }
   }
   return names;
+}
+
+class _ConflictSlot {
+  final String name;
+  final int startSection;
+  final int endSection;
+  final int weekMask;
+  final Set<int>? extraWeeks;
+
+  const _ConflictSlot({
+    required this.name,
+    required this.startSection,
+    required this.endSection,
+    required this.weekMask,
+    required this.extraWeeks,
+  });
+
+  factory _ConflictSlot.fromImport(ImportCourse c) {
+    final (mask, extra) = _encodeWeeks(c.weeks);
+    return _ConflictSlot(
+      name: c.name,
+      startSection: c.startSection,
+      endSection: c.endSection,
+      weekMask: mask,
+      extraWeeks: extra,
+    );
+  }
+
+  factory _ConflictSlot.fromCourse(Course c) {
+    final (mask, extra) = _encodeWeeks(c.weeks);
+    return _ConflictSlot(
+      name: c.name,
+      startSection: c.startSection,
+      endSection: c.endSection,
+      weekMask: mask,
+      extraWeeks: extra,
+    );
+  }
+
+  bool overlaps(_ConflictSlot other) {
+    if (startSection > other.endSection || other.startSection > endSection) {
+      return false;
+    }
+    if ((weekMask & other.weekMask) != 0) return true;
+    final a = extraWeeks;
+    final b = other.extraWeeks;
+    if (a == null || b == null) return false;
+    return a.any(b.contains);
+  }
+
+  static (int, Set<int>?) _encodeWeeks(List<int> weeks) {
+    var mask = 0;
+    Set<int>? extra;
+    for (final w in weeks) {
+      if (w >= 1 && w <= 60) {
+        mask |= 1 << (w - 1);
+      } else {
+        (extra ??= <int>{}).add(w);
+      }
+    }
+    return (mask, extra);
+  }
 }
 
 /// 导入模式：替换当前学期课表，或在现有课表上合并追加。
