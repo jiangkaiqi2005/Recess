@@ -230,46 +230,46 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         },
         itemBuilder: (context, index) {
           final week = index + 1;
-          // 用背景色遮罩淡化页面，避免 Opacity 给整页开离屏图层；
-          // 内层 RepaintBoundary 隔离周视图，滑动缩放时复用已光栅化图层，不重绘全部课程卡片。
-          return AnimatedBuilder(
-            animation: _pageController,
-            child: WeekView(
-              key: ValueKey(week),
-              selectedWeek: week,
-              onImport: _openImport,
-              onWebViewImport: _openWebViewImport,
-            ),
-            builder: (context, child) {
-              var currentPage = index.toDouble();
-              if (_pageController.hasClients &&
-                  _pageController.position.hasContentDimensions) {
-                currentPage = _pageController.page ?? currentPage;
-              }
-              final distance =
-                  (currentPage - index).abs().clamp(0.0, 1.0).toDouble();
-              // 保持祖先结构不变，避免拖动起落时重建周视图并丢失滚动位置。
-              return Transform.scale(
-                scale: 1 - distance * 0.012,
-                alignment: Alignment.center,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    RepaintBoundary(child: child!),
-                    if (distance > 0)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: ColoredBox(
-                            color: scaffoldBg.withValues(
-                              alpha: distance * 0.08,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+          // 仅用背景色遮罩淡化页面：既避免 Opacity 开离屏图层，也避免 Transform.scale
+          // 随手势连续改变缩放矩阵导致 Impeller 每帧重建中文字形图集（CreateGlyphAtlas）
+          // 造成 GPU 掉帧与 Native/Graphics 内存上涨；AnimatedBuilder 只包遮罩层，
+          // 滑动帧完全不触发 WeekView 重建。
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              RepaintBoundary(
+                child: WeekView(
+                  key: ValueKey(week),
+                  selectedWeek: week,
+                  onImport: _openImport,
+                  onWebViewImport: _openWebViewImport,
                 ),
-              );
-            },
+              ),
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: AnimatedBuilder(
+                    animation: _pageController,
+                    builder: (context, _) {
+                      var currentPage = index.toDouble();
+                      if (_pageController.hasClients &&
+                          _pageController.position.hasContentDimensions) {
+                        currentPage = _pageController.page ?? currentPage;
+                      }
+                      final distance = (currentPage - index)
+                          .abs()
+                          .clamp(0.0, 1.0)
+                          .toDouble();
+                      if (distance == 0) return const SizedBox.shrink();
+                      return ColoredBox(
+                        color: scaffoldBg.withValues(
+                          alpha: distance * 0.08,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           );
         },
       ),
