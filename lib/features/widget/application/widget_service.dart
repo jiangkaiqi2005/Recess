@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:home_widget/home_widget.dart';
 
 import 'package:recess/core/constants/app_constants.dart';
+import 'package:recess/core/models/course.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/course/domain/course_clock.dart';
@@ -44,8 +45,17 @@ class WidgetService {
   /// 防抖定时器：课表数据变更时会连发多次流事件，合并为一次刷新。
   Timer? _debounce;
 
+  /// 最近一次完整成功同步给原生侧的数据快照，用于跳过无变化的回到前台重刷。
+  String? _lastOccurrencesJson;
+  String? _lastDaysJson;
+
   WidgetService(this._ref, {DateTime Function()? now})
     : _now = now ?? DateTime.now;
+
+  void dispose() {
+    _debounce?.cancel();
+    _debounce = null;
+  }
 
   /// 课表/节次/当前周变化后集中触发的刷新入口。
   ///
@@ -75,9 +85,32 @@ class WidgetService {
       final today = DateTime(now.year, now.month, now.day);
       final normalized = normalizeSemesterWeeks(semester);
       final semesterEnd = lastSemesterDay(normalized);
-      final courseClocks = {
-        for (final course in all) course.id: CourseClock(course, sectionTimes),
-      };
+
+      // 预先按星期分桶并预计算颜色、钟点与周次集合，避免在「天数 × 全部课程」内层重复计算。
+      final coursesByDay = List<List<_PreparedCourse>>.generate(
+        7,
+        (_) => <_PreparedCourse>[],
+        growable: false,
+      );
+      for (final course in all) {
+        final dayIdx = course.dayOfWeek - 1;
+        if (dayIdx < 0 || dayIdx >= 7 || course.weeks.isEmpty) continue;
+        final clock = CourseClock(course, sectionTimes);
+        coursesByDay[dayIdx].add(
+          _PreparedCourse(
+            course: course,
+            start: clock.start,
+            end: clock.end,
+            weeks: course.weeks.toSet(),
+            location: course.location ?? '',
+            color: AppConstants.courseDisplayColor(course.colorValue),
+            colorDark: AppConstants.courseDisplayColor(
+              course.colorValue,
+              dark: true,
+            ),
+          ),
+        );
+      }
 
       // 课次按「该日期属于哪个教学周」生成：原生端只按日期查表，
       // 不重新实现周次规则；week 0 表示不在教学周内。手动当前周时，
@@ -90,19 +123,23 @@ class WidgetService {
         date = DateTime(date.year, date.month, date.day + 1)
       ) {
         final week = teachingWeekOf(normalized, date);
-        days.add({'date': _formatDate(date), 'week': week ?? 0});
+        final dateStr = _formatDate(date);
+        days.add({'date': dateStr, 'week': week ?? 0});
         if (week == null) continue;
 
-        for (final course in all) {
-          if (course.dayOfWeek != date.weekday) continue;
-          if (!course.weeks.contains(week)) continue;
-          final clock = courseClocks[course.id]!;
-          final start = clock.start;
-          final end = clock.end;
+        final dayCourses = coursesByDay[date.weekday - 1];
+        if (dayCourses.isEmpty) continue;
+
+        for (final prepared in dayCourses) {
+          if (!prepared.weeks.contains(week)) continue;
+          final course = prepared.course;
+          final start = prepared.start;
+          final end = prepared.end;
           occurrences.add(
             _Occurrence(
               courseId: course.id,
               date: date,
+              dateStr: dateStr,
               start:
                   start == null
                       ? null
@@ -126,30 +163,39 @@ class WidgetService {
               startSection: course.startSection,
               endSection: course.endSection,
               name: course.name,
-              location: course.location ?? '',
-              color: AppConstants.courseDisplayColor(course.colorValue),
-              colorDark: AppConstants.courseDisplayColor(
-                course.colorValue,
-                dark: true,
-              ),
+              location: prepared.location,
+              color: prepared.color,
+              colorDark: prepared.colorDark,
             ),
           );
         }
       }
       occurrences.sort(_compareOccurrences);
 
-      await HomeWidget.saveWidgetData(
-        _keyOccurrences,
-        jsonEncode([for (final occurrence in occurrences) occurrence.toJson()]),
-      );
-      await HomeWidget.saveWidgetData(_keySemesterDays, jsonEncode(days));
+      final occurrencesJson = jsonEncode([
+        for (final occurrence in occurrences) occurrence.toJson(),
+      ]);
+      final daysJson = jsonEncode(days);
+      if (occurrencesJson == _lastOccurrencesJson &&
+          daysJson == _lastDaysJson) {
+        return;
+      }
+
+      await HomeWidget.saveWidgetData(_keyOccurrences, occurrencesJson);
+      await HomeWidget.saveWidgetData(_keySemesterDays, daysJson);
       await HomeWidget.saveWidgetData(_keyLoaded, true);
+      var allWidgetsUpdated = true;
       for (final name in _androidWidgetNames) {
         try {
           await HomeWidget.updateWidget(androidName: name);
         } catch (_) {
-          // 一个尺寸刷新失败时，继续通知其余尺寸。
+          // 一个尺寸刷新失败时，继续通知其余尺寸，且不记为完整同步以便下次重试。
+          allWidgetsUpdated = false;
         }
+      }
+      if (allWidgetsUpdated) {
+        _lastOccurrencesJson = occurrencesJson;
+        _lastDaysJson = daysJson;
       }
     } catch (_) {
       // 忽略：小组件刷新失败不影响主 App。
@@ -157,10 +203,31 @@ class WidgetService {
   }
 }
 
+class _PreparedCourse {
+  final Course course;
+  final (int, int)? start;
+  final (int, int)? end;
+  final Set<int> weeks;
+  final String location;
+  final int color;
+  final int colorDark;
+
+  const _PreparedCourse({
+    required this.course,
+    required this.start,
+    required this.end,
+    required this.weeks,
+    required this.location,
+    required this.color,
+    required this.colorDark,
+  });
+}
+
 /// 预先算好的一条课次。同一门课在不同周次会产生不同的 [_Occurrence]。
 class _Occurrence {
   final String courseId;
   final DateTime date;
+  final String dateStr;
   final DateTime? start;
   final DateTime? end;
   final int startSection;
@@ -173,6 +240,7 @@ class _Occurrence {
   const _Occurrence({
     required this.courseId,
     required this.date,
+    required this.dateStr,
     required this.start,
     required this.end,
     required this.startSection,
@@ -184,9 +252,9 @@ class _Occurrence {
   });
 
   Map<String, Object> toJson() => {
-    'date': _formatDate(date),
-    'start': start == null ? '' : _formatDateTime(start!),
-    'end': end == null ? '' : _formatDateTime(end!),
+    'date': dateStr,
+    'start': start == null ? '' : _formatDateTime(dateStr, start!),
+    'end': end == null ? '' : _formatDateTime(dateStr, end!),
     'start_section': startSection,
     'end_section': endSection,
     'name': name,
@@ -227,12 +295,14 @@ String _formatDate(DateTime date) =>
     '${date.month.toString().padLeft(2, '0')}-'
     '${date.day.toString().padLeft(2, '0')}';
 
-String _formatDateTime(DateTime dateTime) =>
-    '${_formatDate(dateTime)}T'
+String _formatDateTime(String dateStr, DateTime dateTime) =>
+    '${dateStr}T'
     '${dateTime.hour.toString().padLeft(2, '0')}:'
     '${dateTime.minute.toString().padLeft(2, '0')}';
 
 /// 全局单例 Provider，刷新由 main.dart 的 _AppEffects 集中触发。
 final widgetServiceProvider = Provider<WidgetService>((ref) {
-  return WidgetService(ref);
+  final service = WidgetService(ref);
+  ref.onDispose(service.dispose);
+  return service;
 });

@@ -29,16 +29,26 @@ class ImportScreen extends ConsumerWidget {
     final state = ref.watch(importProvider);
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('导入课程'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).pop(),
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          final notifier = ref.read(importProvider.notifier);
+          Future.microtask(() {
+            if (notifier.mounted) notifier.reset();
+          });
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('导入课程'),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.of(context).pop(),
+          ),
         ),
+        body: _buildBody(context, ref, state, theme),
+        floatingActionButton: _buildFab(context, ref, state),
       ),
-      body: _buildBody(context, ref, state, theme),
-      floatingActionButton: _buildFab(context, ref, state),
     );
   }
 

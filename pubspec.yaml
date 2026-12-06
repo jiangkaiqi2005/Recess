@@ -45,9 +45,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/icon/
-    - assets/splash/
 
 # App icon generator (run after `flutter pub get`):
 #   dart run flutter_launcher_icons

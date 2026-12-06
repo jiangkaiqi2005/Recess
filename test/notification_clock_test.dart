@@ -117,4 +117,36 @@ void main() {
       DateTime(day.year, day.month, day.day, 14, 45).toUtc(),
     );
   });
+
+  test('提醒未开启且无需清理时跳过原生初始化，显式 forceCancel 仍取消旧提醒', () async {
+    SharedPreferences.setMockInitialValues({});
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final calls = <MethodCall>[];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call);
+      return true;
+    });
+    final database = db.AppDatabase(NativeDatabase.memory());
+    final container = ProviderContainer(
+      overrides: [appDatabaseProvider.overrideWithValue(database)],
+    );
+    addTearDown(() async {
+      container.dispose();
+      await database.close();
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    final service = container.read(notificationServiceProvider);
+    await service.reschedule();
+    expect(calls, isEmpty);
+
+    await service.reschedule(forceCancel: true);
+    expect(calls.any((c) => c.method == 'initialize'), isTrue);
+    expect(calls.any((c) => c.method == 'cancelAll'), isTrue);
+    expect(calls.any((c) => c.method == 'zonedSchedule'), isFalse);
+  });
 }
