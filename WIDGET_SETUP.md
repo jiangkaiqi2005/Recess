@@ -28,6 +28,7 @@ flutter pub get
 | `native_templates/android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt` | `android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetProvider.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetProvider.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetSizeProviders.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetSizeProviders.kt` |
+| `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetRatio.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetRatio.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetService.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetService.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetData.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetData.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetSelector.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetSelector.kt` |
@@ -37,6 +38,7 @@ flutter pub get
 | `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetSelectorTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetSelectorTest.kt` |
 | `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetTextTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetTextTest.kt` |
 | `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetDataTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetDataTest.kt` |
+| `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetRatioTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetRatioTest.kt` |
 | `native_templates/android/app/src/main/res/xml/course_widget_info.xml` | `android/app/src/main/res/xml/course_widget_info.xml` |
 | `native_templates/android/app/src/main/res/xml/course_widget_{3x2,2x3,4x2,4x4}_info.xml` | `android/app/src/main/res/xml/`（四份尺寸配置，文件名不变） |
 | `native_templates/android/app/src/main/res/layout/course_widget.xml` | `android/app/src/main/res/layout/course_widget.xml` |
@@ -122,8 +124,29 @@ Android 上 `home_widget` 将数据写入 `HomeWidgetPreferences`（`home_widget
 3、4 列分别选在横向 2～3、3～4 格距之间的 190dp、270dp；
 3、4 行分别选在纵向 2～3、3～4 格距之间的 220dp、310dp，避开格数边界。
 这是基于现有测量的配置选择，新尺寸仍需真机验收。HyperOS 可能忽略 targetCell，
-5 列桌面不校准占格；卡片仍由透明 shape 与 `adjustViewBounds` 按固定比例居中，
-不在代码里计算尺寸。不添加 `miuiWidget` 等审核标识。
+5 列桌面不校准占格。不添加 `miuiWidget` 等审核标识。
+
+卡片比例有两层保证：
+
+- API 31+：`CourseWidgetProvider.applyCardSize` 读 `getAppWidgetOptions` 里桌面
+  上报的竖屏尺寸（宽取 `OPTION_APPWIDGET_MIN_WIDTH`、高取
+  `OPTION_APPWIDGET_MAX_HEIGHT`，单位 dp），用 `WidgetRatio.fit` 算出最大的同比例
+  矩形，再用 `RemoteViews.setViewLayoutWidth/Height` 把卡片（`@android:id/background`）
+  设成这个 dp 尺寸。尺寸变化时 `onAppWidgetOptionsChanged` 重新渲染。
+  `WidgetRatio` 是纯 Kotlin，有 JVM 单测覆盖。
+- API 30 及以下、或桌面还没上报尺寸时：仍由透明 shape 垫片与
+  `ImageView.adjustViewBounds` 按比例撑开卡片。
+
+只靠垫片不够：2026-12-10 在 Xiaomi 14 / HyperOS 4.0.2.0 上实测，桌面上报 160×184dp，
+卡片却被拉满成 488×562px（应为 488×488px），垫片失效；把卡片的
+`@android:id/background` 改成普通 id 也一样被拉满。也不能改用自定义 `ViewGroup`
+计算比例：RemoteViews 在启动器进程里 inflate，App 自己的 View 类加载不到，
+`@RemoteViews.RemoteView` 注解只对框架类有效，小组件会显示「载入窗口小部件时出现问题」。
+
+改为代码设定尺寸后，2026-12-11 同机实测 2×2 卡片为 479×479px，居中。比 160dp 理论值
+（489px）小约 2%：HyperOS 按自己的 `appWidgetHostDpr`（3.056）上报 dp，而
+`COMPLEX_UNIT_DIP` 按系统密度（3.0）换算。实际大小与系统自带 2×2 小组件相当，
+所以没有去读这个私有 option。3×2、2×3、4×2、4×4 尚未在 HyperOS 4 上逐一验收。
 
 ## 3. 验证
 
@@ -163,8 +186,8 @@ Windows 下如 `gradlew` 不可执行，可用 `cmd //c gradlew.bat :app:testDeb
   `APPWIDGET_UPDATE` 会让 `CourseWidgetProvider.onUpdate` 重新挂上闹钟，
   不需要打开 App。
 - 小组件有固定 2×2、3×2、2×3、4×2、4×4 五项可滚动课次列表
-  （`CourseWidgetService` 提供条目），不能拉伸；卡片由透明垫片按各自比例撑开，
-  在格子里居中。今天没有剩余课次时
+  （`CourseWidgetService` 提供条目），不能拉伸；卡片按各自比例缩进桌面分配
+  区域并居中（API 31+ 由代码设定尺寸，更早系统由透明垫片撑开）。今天没有剩余课次时
   改为一条不可滚动的下一节课，上方用
   主题色胶囊标注日期；从未加载时显示「打开 Recess 加载课表」，本学期剩余
   时间没有课次时显示「本学期课程已结束」。

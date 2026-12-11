@@ -16,6 +16,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import java.time.LocalDateTime
@@ -23,6 +26,10 @@ import java.time.LocalDateTime
 open class CourseWidgetProvider : AppWidgetProvider() {
 
     protected open val layoutId = R.layout.course_widget
+
+    /** 卡片宽高比，与布局里透明垫片的比例一致。 */
+    protected open val ratioWidth = 1
+    protected open val ratioHeight = 1
 
     companion object {
         // 闹钟统一发给原有 Receiver，再按各自布局刷新所有尺寸。
@@ -79,6 +86,54 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         WidgetRefreshScheduler.schedule(context, selection.nextRefresh)
     }
 
+    /** 桌面分配的尺寸变化（换网格、旋转等）后按新尺寸重算卡片。 */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        updateWidgetsWithSelection(
+            context,
+            appWidgetManager,
+            intArrayOf(appWidgetId),
+            loadSelection(context)
+        )
+    }
+
+    /**
+     * 把卡片显式设成桌面分配区域里最大的 [ratioWidth] : [ratioHeight] 矩形。
+     *
+     * 布局里的透明垫片靠 ImageView.adjustViewBounds 缩出比例，但 HyperOS 4 桌面
+     * 会让卡片撑满整块区域，垫片失效。小组件不能用自定义 View（启动器进程加载
+     * 不到 App 的类），所以在这里按桌面上报的竖屏尺寸算好卡片宽高，用
+     * setViewLayoutWidth/Height 设定；该方法需要 API 31，更早的系统和尺寸未知时
+     * 仍由垫片兜底。
+     */
+    private fun applyCardSize(views: RemoteViews, options: Bundle) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        // 竖屏下宽取 MIN_WIDTH、高取 MAX_HEIGHT（AppWidgetManager 的约定），单位 dp。
+        val availableWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        val availableHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+        if (availableWidth <= 0 || availableHeight <= 0) return
+        val (cardWidth, cardHeight) = WidgetRatio.fit(
+            availableWidth,
+            availableHeight,
+            ratioWidth,
+            ratioHeight
+        )
+        views.setViewLayoutWidth(
+            android.R.id.background,
+            cardWidth.toFloat(),
+            TypedValue.COMPLEX_UNIT_DIP
+        )
+        views.setViewLayoutHeight(
+            android.R.id.background,
+            cardHeight.toFloat(),
+            TypedValue.COMPLEX_UNIT_DIP
+        )
+    }
+
     private fun loadSelection(context: Context): WidgetSelection {
         val data = WidgetData.load(context)
         return WidgetSelector.select(
@@ -113,6 +168,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         launchIntent: PendingIntent
     ) {
         val views = RemoteViews(context.packageName, layoutId)
+        applyCardSize(views, appWidgetManager.getAppWidgetOptions(appWidgetId))
         views.setTextViewText(R.id.widget_title, selection.title)
         views.setRemoteAdapter(
             appWidgetId,
