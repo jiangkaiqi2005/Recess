@@ -6,7 +6,7 @@ import java.time.LocalDateTime
 import java.time.temporal.TemporalAdjusters
 
 /**
- * 一条课次。由 Flutter 侧预先算好并写入 home_widget 的 SharedPreferences。
+ * 一条课次。由 Flutter 侧预先算好并通过原生通道写入 SharedPreferences。
  *
  * [start] / [end] 为本地时间；任意一端拿不到时为空。
  */

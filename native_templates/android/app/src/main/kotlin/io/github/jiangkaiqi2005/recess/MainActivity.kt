@@ -8,6 +8,7 @@ import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import java.io.File
 
 class UpdateFileProvider : FileProvider()
@@ -15,7 +16,27 @@ class UpdateFileProvider : FileProvider()
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val context = applicationContext
+        // 写盘和刷新共用串行后台队列，不占用主线程，也不会交错提交两份课表。
+        MethodChannel(
+            messenger,
+            "io.github.jiangkaiqi2005.recess/widget",
+            StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()
+        ).setMethodCallHandler { call, result ->
+            if (call.method != "sync") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val saved = WidgetData.save(
+                context,
+                requireNotNull(call.argument<String>("occurrences")),
+                requireNotNull(call.argument<String>("semester_days"))
+            )
+            result.success(saved && CourseWidgetProvider.refreshAll(context))
+        }
+        MethodChannel(messenger,
             "io.github.jiangkaiqi2005.recess/update").setMethodCallHandler { call, result ->
             if (call.method != "installApk") {
                 result.notImplemented()

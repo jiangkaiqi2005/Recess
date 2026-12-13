@@ -61,7 +61,7 @@ Recess 由 Hormone 课表改名而来，使用新的包名和签名，不能从 
 抓取流程：**选择学校 → 完成登录 → 打开个人课表 → 点击“抓取课表” → 核对并导入**。
 
 - 验证码、短信验证和统一身份认证需要在学校页面手动完成；学校要求校园网或 VPN 时，需先连接相应网络。
-- 登录、浏览和课程预览保持竖屏，执行抓取时会短暂切换横屏，以便页面显示更完整的课表。
+- 登录、浏览和课程预览保持竖屏。重庆大学课表优先在竖屏下自动展开七列，页面宽度不足时会尝试切换横屏。其他学校保留原有的短暂横屏抓取流程。
 - 抓取前等待课表加载完成，并展开折叠的课程。应用内的“课程抓取使用说明”提供了操作步骤与常见问题排查。
 - 导入前可以取消勾选不需要的课程，并查看时间冲突提示。
 
@@ -178,7 +178,7 @@ dart run flutter_native_splash:create
 | 本地数据 | drift / SQLite，数据库在后台 isolate 打开 |
 | 路由 | go_router |
 | 教务导入 | webview_flutter、学校适配器与 JavaScript 提取脚本 |
-| 系统集成 | flutter_local_notifications、home_widget、share_plus |
+| 系统集成 | flutter_local_notifications、Android App Widget（Kotlin）、share_plus |
 | 应用更新 | GitHub Releases / 自有镜像、HTTP 流式下载、SHA-256、Android 系统安装器 |
 
 ```text

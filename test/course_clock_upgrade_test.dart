@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -17,6 +16,8 @@ import 'package:recess/features/schedule/presentation/course_detail_sheet.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
 
+import 'support/widget_sync.dart';
+
 void main() {
   testWidgets('真实版本2数据库升级与重启后自动跟随学校作息，原数据完整保留', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -24,31 +25,8 @@ void main() {
       () => Directory.systemTemp.createTemp('recess_clock_upgrade_'),
     );
     final file = File('${directory!.path}/recess.sqlite');
-    final saved = <String, Object?>{};
-    const channel = MethodChannel('home_widget');
-    const updates = MethodChannel('home_widget/updates');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
-      if (call.method == 'saveWidgetData') {
-        final args = call.arguments as Map;
-        saved[args['id'] as String] = args['data'];
-      }
-      return true;
-    });
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      updates,
-      (_) async => null,
-    );
+    final saved = captureWidgetSync();
     addTearDown(() async {
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        channel,
-        null,
-      );
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        updates,
-        null,
-      );
       await tester.runAsync(() => directory.delete(recursive: true));
     });
     var database = db.AppDatabase(

@@ -3,8 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/utils/week_calculator.dart';
-import 'package:recess/data/providers/database_providers.dart';
-import 'package:recess/data/repositories/semester_repository.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
@@ -123,38 +121,28 @@ final maxTimedSectionProvider = Provider<int>((ref) {
 /// 同一学期内保留用户手动选择的周。
 final selectedWeekProvider =
     StateNotifierProvider<SelectedWeekNotifier, int>((ref) {
-  final repo = ref.watch(semesterRepositoryProvider);
-  return SelectedWeekNotifier(repo);
+  return SelectedWeekNotifier(ref);
 });
 
 class SelectedWeekNotifier extends StateNotifier<int> {
-  final SemesterRepository _repo;
-  final DateTime Function() _now;
-  bool _userChanged = false;
+  bool _initialized = false;
 
-  SelectedWeekNotifier(this._repo, {DateTime Function()? now})
-      : _now = now ?? DateTime.now,
-        super(1) {
-    _init();
-  }
-
-  Future<void> _init() async {
-    try {
-      final semester = await _repo.getActiveSemester();
-      if (!mounted || semester == null) return;
-      // 优先使用手动覆盖的当前周（调课/假期），否则按开学日期推算。
-      final computed = currentWeekOf(semester, _now());
-      final capped = clampWeek(computed, semester.totalWeeks);
-      if (!_userChanged) state = capped;
-    } catch (_) {
-      // 数据库异常时保持默认第 1 周，避免首屏崩溃。
-    }
+  SelectedWeekNotifier(Ref ref, {DateTime Function()? now}) : super(1) {
+    // 与课表共用查询。只在首次成功时定位，后续刷新不覆盖手动翻到的周。
+    ref.listen(activeSemesterProvider, (_, next) {
+      if (_initialized || next.isLoading) return;
+      final semester = next.asData?.value;
+      if (semester == null) return;
+      _initialized = true;
+      final computed = currentWeekOf(semester, (now ?? DateTime.now)());
+      state = clampWeek(computed, semester.totalWeeks);
+    }, fireImmediately: true);
   }
 
   /// 手动跳转到指定周（用户操作或小组件深链）。
   /// 周次会被钳制到 [1, totalWeeks] 范围内。
   void goTo(int week, {int totalWeeks = 999}) {
-    _userChanged = true;
+    _initialized = true;
     state = clampWeek(week, totalWeeks);
   }
 }

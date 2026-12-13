@@ -1,7 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/native.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,19 +11,21 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
+import 'package:recess/features/semester/application/semester_mutations.dart';
+import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
 
+import 'support/widget_sync.dart';
+
 void main() {
-  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  TestWidgetsFlutterBinding.ensureInitialized();
   late db.AppDatabase database;
   late ProviderContainer container;
   late Map<String, Object?> saved;
-  late Set<String> widgetNames;
-  String? failingWidgetName;
+  late int syncCount;
+  late bool syncSucceeds;
   late DateTime now;
-  const channel = MethodChannel('home_widget');
-  const updates = MethodChannel('home_widget/updates');
 
   final semester = Semester(
     id: 's',
@@ -34,30 +36,14 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    saved = {};
-    widgetNames = {};
-    failingWidgetName = null;
+    syncCount = 0;
+    syncSucceeds = true;
+    saved = captureWidgetSync(onSync: () {
+      syncCount++;
+      return syncSucceeds;
+    });
     // 2026-09-17 是第 2 周周四。学期只跨 9 月，避免测试依赖运行机器的夏令时。
     now = DateTime(2026, 9, 17, 10, 0);
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
-      final arguments = call.arguments as Map;
-      if (call.method == 'saveWidgetData') {
-        saved[arguments['id'] as String] = arguments['data'];
-      } else if (call.method == 'updateWidget') {
-        final name = arguments['android'] as String;
-        widgetNames.add(name);
-        if (name == failingWidgetName) {
-          throw PlatformException(code: 'widget_update_failed');
-        }
-      }
-      return true;
-    });
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      updates,
-      (call) async => null,
-    );
     database = db.AppDatabase(NativeDatabase.memory());
     container = ProviderContainer(
       overrides: [
@@ -79,8 +65,6 @@ void main() {
   tearDown(() async {
     container.dispose();
     await database.close();
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(updates, null);
   });
 
   Course course(
@@ -140,19 +124,8 @@ void main() {
       course('越界周', weeks: const [4]),
     ]);
 
-    expect(saved.keys.toSet(), {
-      'occurrences',
-      'semester_days',
-      'widget_loaded',
-    });
-    expect(saved['widget_loaded'], true);
-    expect(widgetNames, {
-      'CourseWidgetProvider',
-      'CourseWidget3x2Provider',
-      'CourseWidget2x3Provider',
-      'CourseWidget4x2Provider',
-      'CourseWidget4x4Provider',
-    });
+    expect(saved.keys, unorderedEquals(['occurrences', 'semester_days']));
+    expect(syncCount, 1);
 
     final items = occurrences();
     expect(items.map((item) => item['name']), ['今天', '最后一周']);
@@ -198,20 +171,50 @@ void main() {
     }
   });
 
-  test('一个尺寸刷新失败时仍通知其余尺寸', () async {
-    failingWidgetName = 'CourseWidgetProvider';
-
+  test('原生刷新未全部成功时下次重试，成功后跳过重复同步', () async {
+    syncSucceeds = false;
     await upsertAndUpdate([course('今天')]);
-
-    expect(widgetNames, {
-      'CourseWidgetProvider',
-      'CourseWidget3x2Provider',
-      'CourseWidget2x3Provider',
-      'CourseWidget4x2Provider',
-      'CourseWidget4x4Provider',
-    });
-    expect(saved['widget_loaded'], true);
+    expect(syncCount, 1);
     expect(occurrencesByName(), contains('今天'));
+
+    syncSucceeds = true;
+    await container.read(widgetServiceProvider).updateWidget();
+    expect(syncCount, 2);
+    await container.read(widgetServiceProvider).updateWidget();
+    expect(syncCount, 2);
+  });
+
+  test('同日改课、改节次和切换学期均使用新快照', () async {
+    final service = container.read(widgetServiceProvider);
+    await upsertAndUpdate([course('今天')]);
+    expect(occurrences().single['location'], '');
+
+    final changed = Completer<void>();
+    final subscription = container.listen(scheduleCoursesProvider, (_, next) {
+      if (next.asData?.value.single.location == '二教') changed.complete();
+    });
+    await container.read(courseRepositoryProvider).upsert(
+      course('今天', location: '二教'),
+    );
+    await changed.future;
+    subscription.close();
+    await service.updateWidget();
+    expect(occurrences().single['location'], '二教');
+
+    await container.read(sectionTimesProvider.notifier).setAllTimes(const {
+      1: SectionTime('08:30', 45),
+      2: SectionTime('09:25', 45),
+    });
+    await service.updateWidget();
+    expect(occurrences().single['start'], '2026-09-17T08:30');
+
+    await container.read(semesterMutationsProvider).save(
+      semester.copyWith(id: 'another'),
+      activate: true,
+    );
+    await service.updateWidget();
+    expect(occurrences(), isEmpty);
+    expect(semesterDays(), isNotEmpty);
   });
 
   test('课程自带钟点优先，缺失的一端回退到节次时间', () async {
@@ -298,14 +301,13 @@ void main() {
     expect(occurrencesByName()['第一节课']!['date'], '2026-09-07');
   });
 
-  test('学期结束后不写课次，但仍标记已加载', () async {
+  test('学期结束后仍同步空课表', () async {
     now = DateTime(2026, 10, 1, 9, 0);
     await upsertAndUpdate([course('已结束')]);
 
     expect(jsonDecode(saved['occurrences'] as String), isEmpty);
     expect(jsonDecode(saved['semester_days'] as String), isEmpty);
-    expect(saved['widget_loaded'], true);
-    expect(widgetNames, contains('CourseWidgetProvider'));
+    expect(syncCount, 1);
   });
 
   test('时间冲突的课次全部保留，按开始时刻、节次与名称稳定排序', () async {
@@ -330,36 +332,15 @@ void main() {
     ]);
   });
 
-  test('同日数据无变化时跳过重复写入与小组件广播，跨天或改课后重新写入', () async {
-    var saveCount = 0;
-    var updateCount = 0;
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
-      final arguments = call.arguments as Map;
-      if (call.method == 'saveWidgetData') {
-        saveCount++;
-        saved[arguments['id'] as String] = arguments['data'];
-      } else if (call.method == 'updateWidget') {
-        updateCount++;
-        widgetNames.add(arguments['android'] as String);
-      }
-      return true;
-    });
-
+  test('同日数据无变化时跳过同步，跨天后重新生成课表', () async {
     await upsertAndUpdate([course('今天')]);
-    expect(saveCount, 3);
-    expect(updateCount, 5);
-
-    // 同日无变化：不重复写入 SharedPreferences，也不广播刷新。
     await container.read(widgetServiceProvider).updateWidget();
-    expect(saveCount, 3);
-    expect(updateCount, 5);
+    expect(syncCount, 1);
 
-    // 跨到次日：重新写入并广播。
     now = DateTime(2026, 9, 18, 0, 1);
     await container.read(widgetServiceProvider).updateWidget();
-    expect(saveCount, 6);
-    expect(updateCount, 10);
+    expect(syncCount, 2);
+    expect(semesterDays().first['date'], '2026-09-18');
+    expect(occurrences(), isEmpty);
   });
 }

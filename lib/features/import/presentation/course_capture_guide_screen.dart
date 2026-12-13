@@ -176,7 +176,7 @@ class _PreparationCard extends StatelessWidget {
             ),
             Divider(height: 17),
             _ChecklistItem(
-              text: '只有执行抓取时会短暂横屏，登录、浏览和课程预览均保持竖屏',
+                      text: '抓取时会自动调整课表宽度，部分学校会短暂横屏。登录、浏览和预览均保持竖屏',
             ),
           ],
         ),

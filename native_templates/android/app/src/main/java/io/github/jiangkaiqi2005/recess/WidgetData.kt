@@ -1,6 +1,6 @@
 package io.github.jiangkaiqi2005.recess
 
-// 读取 home_widget 写入 SharedPreferences 的课次、逐日教学周与加载标记。
+// 在 SharedPreferences 中读写课次、逐日教学周与加载标记。
 //
 // Provider 与 RemoteViewsService 共用这一份解析，避免两处各写一遍 JSON；
 // 这里只做格式解析，挑选逻辑仍然只在纯 Kotlin 的 WidgetSelector 里。
@@ -17,7 +17,7 @@ import org.json.JSONArray
 /**
  * 一次读取得到的原生侧数据快照。
  *
- * [loaded] 对应 Dart 侧写入的 `widget_loaded`：缺失或为 false 表示从未成功
+ * [loaded] 对应 `widget_loaded`：缺失或为 false 表示从未成功
  * 写入过数据，用来区分「尚未加载」与「已加载但本学期没有课次」。
  */
 internal data class WidgetData(
@@ -26,14 +26,18 @@ internal data class WidgetData(
     val loaded: Boolean
 ) {
     companion object {
-        // 名称必须与 home_widget 0.6.0 的 HomeWidgetPlugin.PREFERENCES 一致
-        // （android/src/main/kotlin/es/antonborri/home_widget/HomeWidgetPlugin.kt），
-        // 否则读不到 Dart 写入的数据，小组件会一直显示「打开 Recess 加载课表」。
-        // 升级 home_widget 时先核对插件的这个常量；WidgetDataTest 会盯住该值。
+        // 沿用旧版偏好表，升级后首次打开 App 前桌面仍能读取原课表。
         internal const val PREFS_NAME = "HomeWidgetPreferences"
         private const val KEY_OCCURRENCES = "occurrences"
         private const val KEY_SEMESTER_DAYS = "semester_days"
         private const val KEY_LOADED = "widget_loaded"
+
+        fun save(context: Context, occurrences: String, days: String): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(KEY_OCCURRENCES, occurrences)
+                .putString(KEY_SEMESTER_DAYS, days)
+                .putBoolean(KEY_LOADED, true)
+                .commit()
 
         fun load(context: Context): WidgetData {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
