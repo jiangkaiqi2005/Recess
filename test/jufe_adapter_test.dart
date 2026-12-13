@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'support/node_extractor.dart';
@@ -278,33 +277,8 @@ String _textSectionTable(String sections, {String day = '1', bool dataSection = 
   };
 ''';
 
-Future<List<Map<String, dynamic>>> _runExtractor(String setup) async {
-  final result = await _runExtractorRaw(setup);
-  expect(result, isA<List<dynamic>>(), reason: '期望课程数组，实际: $result');
-  return (result as List).cast<Map<String, dynamic>>();
-}
+Future<List<Map<String, dynamic>>> _runExtractor(String setup) =>
+    runAdapterCourses(JufeAdapter(), setup, tag: 'jufe');
 
-Future<dynamic> _runExtractorRaw(String setup) async {
-  final script = '''
-    $setup
-    const result = ${JufeAdapter().extractJs};
-    process.stdout.write(result);
-  ''';
-  final file = File(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}'
-    'recess_jufe_${DateTime.now().microsecondsSinceEpoch}.js',
-  );
-  await file.writeAsString(script);
-  try {
-    final result = await Process.run(
-      'node',
-      [file.path],
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-    );
-    expect(result.exitCode, 0, reason: result.stderr as String?);
-    return jsonDecode(result.stdout as String);
-  } finally {
-    if (await file.exists()) await file.delete();
-  }
-}
+Future<dynamic> _runExtractorRaw(String setup) =>
+    runAdapterExtractor(JufeAdapter(), setup, tag: 'jufe');

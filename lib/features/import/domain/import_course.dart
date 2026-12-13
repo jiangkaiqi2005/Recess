@@ -4,7 +4,7 @@ import 'package:recess/core/models/course_platform.dart';
 
 /// 导入过程中的单门课程中间表示。
 ///
-/// 与持久化无关，仅承载「从 ICS/JSON 解析出来、尚未写入数据库」的字段。
+/// 与持久化无关，承载文件或教务系统解析后尚未写入数据库的课程。
 /// 预览阶段可在 UI 中逐条勾选是否导入（[selected]）。
 class ImportCourse {
   final String name;
@@ -19,7 +19,7 @@ class ImportCourse {
   final List<int> weeks;
   final int colorValue;
   final String? notes;
-  final String source; // 'ics' | 'json'
+  final String source;
 
   /// 整周课没有星期和节次，[dayOfWeek] 与节次为 0，不能用 [toCourse]，
   /// 提交时写成 `FullWeekCourse`。
@@ -63,38 +63,28 @@ class ImportCourse {
             (startTime != null || endTime != null),
         fullWeek = false;
 
-  /// 返回勾选状态改为 [selected] 的副本；`selected` 字段本身保持可变。
-  ImportCourse withSelected(bool selected) => fullWeek
-      ? ImportCourse.fullWeek(
-          name: name,
-          teacher: teacher,
-          location: location,
-          weeks: weeks,
-          colorValue: colorValue,
-          notes: notes,
-          source: source,
-          selected: selected,
-        )
-      : ImportCourse(
-        name: name,
-        teacher: teacher,
-        location: location,
-        dayOfWeek: dayOfWeek,
-        startSection: startSection,
-        endSection: endSection,
-        startTime: startTime,
-        endTime: endTime,
-        useExplicitTimes: useExplicitTimes,
-        weeks: weeks,
-        colorValue: colorValue,
-        notes: notes,
-        source: source,
-        selected: selected,
-      );
+  /// 复制选择状态时保留原始课程信息，包括整周课标记和独立钟点。
+  ImportCourse withSelected(bool selected) => ImportCourse._copy(this, selected);
 
-  /// 转换为领域模型 [Course]（生成新 id，归属指定学期）。
-  Course toCourse(String semesterId) => Course(
-        id: '',
+  ImportCourse._copy(ImportCourse course, this.selected)
+      : name = course.name,
+        teacher = course.teacher,
+        location = course.location,
+        dayOfWeek = course.dayOfWeek,
+        startSection = course.startSection,
+        endSection = course.endSection,
+        startTime = course.startTime,
+        endTime = course.endTime,
+        useExplicitTimes = course.useExplicitTimes,
+        weeks = course.weeks,
+        colorValue = course.colorValue,
+        notes = course.notes,
+        source = course.source,
+        fullWeek = course.fullWeek;
+
+  /// 文件导入的普通课。预览阶段可省略 id，生成提交快照时再分配。
+  Course toCourse(String semesterId, {String id = ''}) => Course(
+        id: id,
         semesterId: semesterId,
         name: name,
         teacher: teacher,
@@ -197,7 +187,7 @@ Set<String> conflictNames(List<ImportCourse> courses, List<Course> existing) {
     if (!c.selected || c.fullWeek) continue;
     selectedByDay
         .putIfAbsent(c.dayOfWeek, () => <_ConflictSlot>[])
-        .add(_ConflictSlot.fromImport(c));
+        .add(_ConflictSlot(c.name, c.startSection, c.endSection, c.weeks));
   }
   if (selectedByDay.isEmpty) return <String>{};
 
@@ -206,7 +196,7 @@ Set<String> conflictNames(List<ImportCourse> courses, List<Course> existing) {
     if (!selectedByDay.containsKey(e.dayOfWeek)) continue;
     existingByDay
         .putIfAbsent(e.dayOfWeek, () => <_ConflictSlot>[])
-        .add(_ConflictSlot.fromCourse(e));
+        .add(_ConflictSlot(e.name, e.startSection, e.endSection, e.weeks));
   }
 
   final names = <String>{};
@@ -244,34 +234,21 @@ class _ConflictSlot {
   final int weekMask;
   final Set<int>? extraWeeks;
 
-  const _ConflictSlot({
-    required this.name,
-    required this.startSection,
-    required this.endSection,
-    required this.weekMask,
-    required this.extraWeeks,
-  });
+  const _ConflictSlot._(
+    this.name, this.startSection, this.endSection, this.weekMask, this.extraWeeks,
+  );
 
-  factory _ConflictSlot.fromImport(ImportCourse c) {
-    final (mask, extra) = _encodeWeeks(c.weeks);
-    return _ConflictSlot(
-      name: c.name,
-      startSection: c.startSection,
-      endSection: c.endSection,
-      weekMask: mask,
-      extraWeeks: extra,
-    );
-  }
-
-  factory _ConflictSlot.fromCourse(Course c) {
-    final (mask, extra) = _encodeWeeks(c.weeks);
-    return _ConflictSlot(
-      name: c.name,
-      startSection: c.startSection,
-      endSection: c.endSection,
-      weekMask: mask,
-      extraWeeks: extra,
-    );
+  factory _ConflictSlot(String name, int start, int end, List<int> weeks) {
+    var mask = 0;
+    Set<int>? extra;
+    for (final w in weeks) {
+      if (w >= 1 && w <= 60) {
+        mask |= 1 << (w - 1);
+      } else {
+        (extra ??= <int>{}).add(w);
+      }
+    }
+    return _ConflictSlot._(name, start, end, mask, extra);
   }
 
   bool overlaps(_ConflictSlot other) {
@@ -283,19 +260,6 @@ class _ConflictSlot {
     final b = other.extraWeeks;
     if (a == null || b == null) return false;
     return a.any(b.contains);
-  }
-
-  static (int, Set<int>?) _encodeWeeks(List<int> weeks) {
-    var mask = 0;
-    Set<int>? extra;
-    for (final w in weeks) {
-      if (w >= 1 && w <= 60) {
-        mask |= 1 << (w - 1);
-      } else {
-        (extra ??= <int>{}).add(w);
-      }
-    }
-    return (mask, extra);
   }
 }
 

@@ -47,12 +47,11 @@ class JgsuAdapter extends SchoolAdapter {
   @override
   String get extractJs => r'''
 (function() {
-''' + schoolExtractionRuntimeJs + r'''
+''' + schoolApiRuntimeJs + r'''
   var results = [];
   var seen = {};
 
   function addResult(name, teacher, location, day, secs, weeks) {
-
     var key = name + '|' + day + '|' + secs.join(',') + '|' +
               (location || '') + '|' + weeks.join(',');
     schoolPushCourse(results, seen, key, name, teacher, location, day, secs, weeks);
@@ -83,71 +82,33 @@ class JgsuAdapter extends SchoolAdapter {
       '/jwapp/sys/wdkb/modules/xskcb/xsallkb.do',
       '/jwapp/sys/wdkb/modules/xskcb/xskcb.do'
     ];
-    for (var u = 0; u < urls.length; u++) {
-      for (var b = 0; b < bodies.length; b++) {
-        try {
-          var xhr = new XMLHttpRequest();
-          xhr.open('POST', urls[u], false);
-          xhr.setRequestHeader('Content-Type',
-              'application/x-www-form-urlencoded; charset=UTF-8');
-          xhr.send(bodies[b]);
-          if (xhr.status !== 200) continue;
-          var data = JSON.parse(xhr.responseText);
-          var list = extractRows(data);
-          if (!list || list.length === 0) continue;
-          for (var i = 0; i < list.length; i++) {
-            var it = list[i];
-            if (!it || typeof it !== 'object') { results.push(null); continue; }
-            var day = schoolInteger(it.xqj);
-            if (isNaN(day) && it.xqjmc) {
-              var dm = String(it.xqjmc).match(/周([一二三四五六日天])|星期([一二三四五六日天])/);
-              if (dm) day = schoolDayMap[dm[1] || dm[2]];
-            }
-            addResult(
-              String(it.kcmc || it.kcName || it.courseName || ''),
-              it.xm || it.jsxm || it.teacherName || null,
-              it.cdmc || it.jxcdmc || it.jxcd || null,
-              day,
-              schoolParseSections(String(it.jc || it.jcs || '')),
-              schoolParseWeeks(String(it.zcd || ''))
-            );
-          }
-          if (results.length > 0) return true;
-        } catch (e) {}
-      }
-    }
-    return false;
+    return schoolQueryCourses(urls, bodies, results, extractRows, function(it) {
+      addResult(
+        String(it.kcmc || it.kcName || it.courseName || ''),
+        it.xm || it.jsxm || it.teacherName || null,
+        it.cdmc || it.jxcdmc || it.jxcd || null,
+        schoolApiDay(it.xqj, it.xqjmc),
+        schoolParseSections(String(it.jc || it.jcs || '')),
+        schoolParseWeeks(String(it.zcd || ''))
+      );
+    });
   }
 
   // 从金智响应中取出行数据：遍历 datas 下首个非空 rows（不同接口/版本
   // 的 key 名不一致），并兼容 kbList / rows / 顶层数组等形状。
   function extractRows(data) {
-    if (Object.prototype.toString.call(data) === '[object Array]') {
-      return data;
-    }
+    if (Array.isArray(data)) return data;
     if (!data) return [];
-    if (Object.prototype.toString.call(data.datas) === '[object Array]') {
-      return data.datas;
-    }
+    if (Array.isArray(data.datas)) return data.datas;
     if (data.datas && typeof data.datas === 'object') {
       for (var key in data.datas) {
         if (!Object.prototype.hasOwnProperty.call(data.datas, key)) continue;
         var node = data.datas[key];
-        if (node && Object.prototype.toString.call(node.rows) ===
-            '[object Array]' && node.rows.length > 0) {
-          return node.rows;
-        }
+        if (node && Array.isArray(node.rows) && node.rows.length) return node.rows;
       }
     }
-    if (Object.prototype.toString.call(data.rows) === '[object Array]' &&
-        data.rows.length > 0) {
-      return data.rows;
-    }
-    if (Object.prototype.toString.call(data.kbList) === '[object Array]' &&
-        data.kbList.length > 0) {
-      return data.kbList;
-    }
-    return [];
+    if (Array.isArray(data.rows) && data.rows.length) return data.rows;
+    return Array.isArray(data.kbList) ? data.kbList : [];
   }
 
   // ═══ 汇总主文档与所有同源 frame（课表应用可能嵌在 iframe 内） ═══

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -160,7 +159,6 @@ class ImportNotifier extends StateNotifier<ImportState> {
     );
   }
 
-  /// 用勾选的课程替换当前学期课表（每条生成新 id）。
   void setMode(ImportMode mode) => state = state.copyWith(mode: mode);
 
   Future<ImportSubmission?> prepareImport() async {
@@ -204,10 +202,8 @@ class ImportNotifier extends StateNotifier<ImportState> {
 
   // ---- 内部工具 ----
 
-  Future<Semester?> _activeSemester() async {
-    final repo = _ref.read(semesterRepositoryProvider);
-    return repo.getActiveSemester();
-  }
+  Future<Semester?> _activeSemester() =>
+      _ref.read(semesterRepositoryProvider).getActiveSemester();
 
   (List<ImportCourse>, CoursePlatformGroups, List<ImportDiagnostic>)
       _parseByType(
@@ -246,10 +242,8 @@ class ImportNotifier extends StateNotifier<ImportState> {
   }
 
   String _readContent(PlatformFile file) {
-    if (file.bytes != null) {
-      return utf8.decode(file.bytes as Uint8List, allowMalformed: true);
-    }
-    // withData:true 应始终提供字节；缺失视为错误。
-    throw Exception('无法读取文件内容，请重试。');
+    final bytes = file.bytes;
+    if (bytes == null) throw Exception('无法读取文件内容，请重试。');
+    return utf8.decode(bytes, allowMalformed: true);
   }
 }

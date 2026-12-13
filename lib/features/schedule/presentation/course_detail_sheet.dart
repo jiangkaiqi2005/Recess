@@ -8,6 +8,7 @@ import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/course_platform.dart';
 import 'package:recess/core/models/full_week_course.dart';
+import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/course/application/course_form_provider.dart';
 import 'package:recess/features/course/application/course_platforms_provider.dart';
@@ -24,6 +25,27 @@ void showCourseDetailSheet(
   Map<int, SectionTime> sectionTimes, {
   VoidCallback? onJumpToWeek,
 }) {
+  _showCourseSheet(
+    context,
+    course,
+    time: '周${AppConstants.weekdayLabels[course.dayOfWeek - 1]} '
+        '第${course.startSection}-${course.endSection}节'
+        '${_formatCourseTime(course, sectionTimes)}',
+    onJumpToWeek: onJumpToWeek,
+  );
+}
+
+/// 整周课没有星期和节次，提供编辑和删除操作。
+void showFullWeekCourseDetailSheet(BuildContext context, FullWeekCourse course) {
+  _showCourseSheet(context, course, time: '整周，教务系统没有给出具体星期和节次');
+}
+
+void _showCourseSheet(
+  BuildContext context,
+  SemesterCourse course, {
+  required String time,
+  VoidCallback? onJumpToWeek,
+}) {
   final theme = Theme.of(context);
   final color = Color(AppConstants.courseDisplayColor(
     course.colorValue,
@@ -36,8 +58,12 @@ void showCourseDetailSheet(
       borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
     ),
     builder: (ctx) {
-      // 平台条目较多时面板内容可滚动，避免超出弹层高度。
-      return _SheetMessenger(child: SingleChildScrollView(
+      void edit(String id) {
+        Navigator.of(ctx).pop();
+        context.push('/course/edit', extra: id);
+      }
+
+      final content = SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -55,45 +81,20 @@ void showCourseDetailSheet(
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    course.name,
-                    style: theme.textTheme.titleLarge,
-                  ),
+                  child: Text(course.name, style: theme.textTheme.titleLarge),
                 ),
               ],
             ),
             const SizedBox(height: 16),
-            if (course.teacher != null && course.teacher!.isNotEmpty)
-              _DetailRow(
-                icon: Icons.person_outline,
-                label: '教师',
-                value: course.teacher!,
-              ),
-            if (course.location != null && course.location!.isNotEmpty)
-              _DetailRow(
-                icon: Icons.room_outlined,
-                label: '教室',
-                value: course.location!,
-              ),
-            _DetailRow(
-              icon: Icons.calendar_today_outlined,
-              label: '时间',
-              value: '周${AppConstants.weekdayLabels[course.dayOfWeek - 1]} '
-                  '第${course.startSection}-${course.endSection}节'
-                  '${_formatCourseTime(course, sectionTimes)}',
-            ),
-            _DetailRow(
-              icon: Icons.date_range_outlined,
-              label: '周次',
-              value: _formatWeeks(course.weeks),
-            ),
-            _PlatformSection(course: course),
-            if (course.notes != null && course.notes!.isNotEmpty)
-              _DetailRow(
-                icon: Icons.notes_outlined,
-                label: '备注',
-                value: course.notes!,
-              ),
+            if (course.teacher?.isNotEmpty == true)
+              _DetailRow(Icons.person_outline, '教师', course.teacher!),
+            if (course.location?.isNotEmpty == true)
+              _DetailRow(Icons.room_outlined, '教室', course.location!),
+            _DetailRow(Icons.calendar_today_outlined, '时间', time),
+            _DetailRow(Icons.date_range_outlined, '周次', _formatWeeks(course.weeks)),
+            if (course is Course) _PlatformSection(course: course),
+            if (course.notes?.isNotEmpty == true)
+              _DetailRow(Icons.notes_outlined, '备注', course.notes!),
             const SizedBox(height: 12),
             if (onJumpToWeek != null) ...[
               SizedBox(
@@ -112,10 +113,9 @@ void showCourseDetailSheet(
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  context.push('/course/edit', extra: course.id);
-                },
+                onPressed: () => edit(course is FullWeekCourse
+                    ? fullWeekCourseEditExtra(course.id)
+                    : course.id),
                 icon: const Icon(Icons.edit_outlined, size: 18),
                 label: const Text('编辑课程'),
               ),
@@ -123,137 +123,39 @@ void showCourseDetailSheet(
             const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  context.push('/course/edit', extra: 'copy:${course.id}');
-                },
-                icon: const Icon(Icons.copy_outlined, size: 18),
-                label: const Text('复制课程'),
-              ),
+              child: course is FullWeekCourse
+                  ? _deleteFullWeekButton(ctx, course)
+                  : OutlinedButton.icon(
+                      onPressed: () => edit('copy:${course.id}'),
+                      icon: const Icon(Icons.copy_outlined, size: 18),
+                      label: const Text('复制课程'),
+                    ),
             ),
           ],
         ),
-      ));
+      );
+      // 只有普通课的平台操作会在弹层内显示 SnackBar。
+      return course is Course ? _SheetMessenger(child: content) : content;
     },
   );
 }
 
-/// 整周课详情：没有星期和节次，只能查看和删除。
-void showFullWeekCourseDetailSheet(BuildContext context, FullWeekCourse course) {
-  final theme = Theme.of(context);
-  final color = Color(AppConstants.courseDisplayColor(
-    course.colorValue,
-    dark: theme.brightness == Brightness.dark,
-  ));
-  showModalBottomSheet(
-    context: context,
-    useSafeArea: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-    ),
-    builder: (ctx) => SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 16,
-                height: 16,
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(course.name, style: theme.textTheme.titleLarge),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (course.teacher != null && course.teacher!.isNotEmpty)
-            _DetailRow(
-              icon: Icons.person_outline,
-              label: '教师',
-              value: course.teacher!,
-            ),
-          if (course.location != null && course.location!.isNotEmpty)
-            _DetailRow(
-              icon: Icons.room_outlined,
-              label: '教室',
-              value: course.location!,
-            ),
-          const _DetailRow(
-            icon: Icons.calendar_today_outlined,
-            label: '时间',
-            value: '整周，教务系统没有给出具体星期和节次',
-          ),
-          _DetailRow(
-            icon: Icons.date_range_outlined,
-            label: '周次',
-            value: _formatWeeks(course.weeks),
-          ),
-          if (course.notes != null && course.notes!.isNotEmpty)
-            _DetailRow(
-              icon: Icons.notes_outlined,
-              label: '备注',
-              value: course.notes!,
-            ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                context.push(
-                  '/course/edit',
-                  extra: fullWeekCourseEditExtra(course.id),
-                );
-              },
-              icon: const Icon(Icons.edit_outlined, size: 18),
-              label: const Text('编辑课程'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: Consumer(
-              builder: (context, ref, _) => OutlinedButton.icon(
-                onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: ctx,
-                    builder: (dialogCtx) => AlertDialog(
-                      title: const Text('删除整周课'),
-                      content: Text('确定删除“${course.name}”吗？'),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(dialogCtx).pop(false),
-                          child: const Text('取消'),
-                        ),
-                        TextButton(
-                          onPressed: () => Navigator.of(dialogCtx).pop(true),
-                          child: const Text('删除'),
-                        ),
-                      ],
-                    ),
-                  );
-                  if (confirmed != true) return;
-                  await ref
-                      .read(fullWeekCourseRepositoryProvider)
-                      .delete(course.id);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                },
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('删除'),
-              ),
-            ),
-          ),
-        ],
-      ),
+Widget _deleteFullWeekButton(BuildContext sheet, FullWeekCourse course) {
+  return Consumer(
+    builder: (context, ref, _) => OutlinedButton.icon(
+      onPressed: () async {
+        final confirmed = await confirmAction(
+          sheet,
+          title: '删除整周课',
+          message: '确定删除“${course.name}”吗？',
+          confirmLabel: '删除',
+        );
+        if (!confirmed || !context.mounted) return;
+        await ref.read(fullWeekCourseRepositoryProvider).delete(course.id);
+        if (sheet.mounted) Navigator.of(sheet).pop();
+      },
+      icon: const Icon(Icons.delete_outline, size: 18),
+      label: const Text('删除'),
     ),
   );
 }
@@ -426,11 +328,7 @@ class _DetailRow extends StatelessWidget {
   final IconData icon;
   final String label;
   final String value;
-  const _DetailRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
+  const _DetailRow(this.icon, this.label, this.value);
 
   @override
   Widget build(BuildContext context) {

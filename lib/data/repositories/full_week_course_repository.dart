@@ -37,12 +37,7 @@ class FullWeekCourseRepository {
           .into(_db.fullWeekCourses)
           .insertOnConflictUpdate(course.toCompanion());
       if (syncColor) {
-        await syncColorByName(
-          _db,
-          course.semesterId,
-          course.name,
-          course.colorValue,
-        );
+        await syncColorByName(_db, course);
       }
     });
   }
@@ -57,7 +52,7 @@ class FullWeekCourseRepository {
     String semesterId,
     Iterable<FullWeekCourse> courses,
   ) async {
-    final replacements = _validatedBatch(semesterId, courses);
+    final replacements = validatedCourseBatch(semesterId, courses);
     await (_db.delete(_db.fullWeekCourses)
       ..where((c) => c.semesterId.equals(semesterId))).go();
     await _insertAll(replacements);
@@ -65,7 +60,7 @@ class FullWeekCourseRepository {
 
   /// 向指定学期追加整周课（合并导入使用）。
   Future<void> addAll(String semesterId, Iterable<FullWeekCourse> courses) =>
-      _insertAll(_validatedBatch(semesterId, courses));
+      _insertAll(validatedCourseBatch(semesterId, courses));
 
   Future<void> _insertAll(List<FullWeekCourse> courses) async {
     if (courses.isEmpty) return;
@@ -83,32 +78,5 @@ class FullWeekCourseRepository {
       final byWeek = firstWeek(a).compareTo(firstWeek(b));
       return byWeek != 0 ? byWeek : a.name.compareTo(b.name);
     });
-  }
-
-  /// 与课程批量写入相同的校验：id 非空且唯一、全部属于 [semesterId]。
-  List<FullWeekCourse> _validatedBatch(
-    String semesterId,
-    Iterable<FullWeekCourse> courses,
-  ) {
-    if (semesterId.isEmpty) {
-      throw ArgumentError.value(semesterId, 'semesterId', 'must not be empty');
-    }
-    final list = courses.toList(growable: false);
-    final ids = <String>{};
-    for (final course in list) {
-      if (course.id.isEmpty) {
-        throw ArgumentError('FullWeekCourse.id must not be empty');
-      }
-      if (course.semesterId != semesterId) {
-        throw ArgumentError(
-          'FullWeekCourse ${course.id} belongs to semester '
-          '${course.semesterId}, not $semesterId',
-        );
-      }
-      if (!ids.add(course.id)) {
-        throw ArgumentError('Duplicate full-week course id: ${course.id}');
-      }
-    }
-    return list;
   }
 }

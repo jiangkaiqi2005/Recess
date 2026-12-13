@@ -41,7 +41,7 @@ flutter pub get
 | `native_templates/android/app/src/main/res/xml/course_widget_info.xml` | `android/app/src/main/res/xml/course_widget_info.xml` |
 | `native_templates/android/app/src/main/res/xml/course_widget_{3x2,2x3,4x2,4x4}_info.xml` | `android/app/src/main/res/xml/`（四份尺寸配置，文件名不变） |
 | `native_templates/android/app/src/main/res/layout/course_widget.xml` | `android/app/src/main/res/layout/course_widget.xml` |
-| `native_templates/android/app/src/main/res/layout/course_widget_{3x2,2x3,4x2,4x4}.xml` | `android/app/src/main/res/layout/`（四份外层布局，文件名不变） |
+| `native_templates/android/app/src/main/res/layout/course_widget_{3x2,2x3,4x2}.xml` | `android/app/src/main/res/layout/`（三份非正方形外层布局，2×2 和 4×4 共用 `course_widget.xml`） |
 | `native_templates/android/app/src/main/res/layout/course_widget_content.xml` | `android/app/src/main/res/layout/course_widget_content.xml`（所有尺寸共用内容） |
 | `native_templates/android/app/src/main/res/layout/course_widget_item.xml` | `android/app/src/main/res/layout/course_widget_item.xml` |
 | `native_templates/android/app/src/main/res/drawable/course_widget_background.xml` | `android/app/src/main/res/drawable/course_widget_background.xml` |
@@ -81,7 +81,7 @@ Gradle 模板包含 API 24 最低版本、通知等依赖所需的 desugaring �
 上表的 `{3x2,2x3,4x2,4x4}` 表示分别复制这些尺寸的文件。完整的
 `AndroidManifest.xml` 已注册五个桌面小组件 Receiver、供列表使用的
 RemoteViewsService（`BIND_REMOTEVIEWS` 权限，`exported="false"`）与应用内更新所需的
-FileProvider/安装权限；`AndroidManifest.receiver.xml` 仅作为 Receiver 片段参考。
+FileProvider 和安装权限。五个 Receiver 的注册信息统一维护在这份清单中。
 
 Android 在串行后台队列中一次写入课次、教学周和加载标记，沿用旧版的
 `HomeWidgetPreferences`，升级后无需重新导入。
@@ -94,7 +94,7 @@ Android 在串行后台队列中一次写入课次、教学周和加载标记，
 剩余时间没有课次时提示学期结束。`CourseWidgetService` 把今天的课次填充到
 小组件里的 `ListView`，`CourseWidgetProvider` 直接渲染不能滚动的兜底条目；
 条目颜色取自 Dart 写入的 `color` / `color_dark`（`WidgetRender` 与
-`WidgetText` 为两处共用的颜色与时间行格式），表面色、文字色与胶囊色见
+`WidgetText` 负责两处共用的课次内容和时间行格式），表面色、文字色与胶囊色见
 `values/colors.xml` 与 `values-night/colors.xml`。
 
 `WidgetSelector` 同时算出下一次需要刷新的时刻（今天剩余课次中最近的上课或

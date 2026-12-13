@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/utils/week_calculator.dart';
+import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
@@ -55,6 +58,9 @@ class CourseWeekIndex {
     );
   }
 
+  /// 晚于作息表的课程也要完整显示，翻周时直接复用两个已计算好的上限。
+  int visibleSectionCount(int lastTimed) => math.max(lastTimed, maxCourseEndSection);
+
   /// 返回第 [week] 周 7 天（0=周一 .. 6=周日）的课程列表；该周无课时返回 null。
   List<List<Course>>? daysForWeek(int week) => _byWeekAndDay[week];
 }
@@ -105,17 +111,9 @@ final fullWeekCourseIndexProvider = Provider<FullWeekCourseIndex>((ref) {
   return FullWeekCourseIndex.fromCourses(courses);
 });
 
-/// 作息时间表中最后一个设了开始时间的节次号（至少为 1）。
-final maxTimedSectionProvider = Provider<int>((ref) {
-  final sectionTimes = ref.watch(sectionTimesProvider);
-  var count = 1;
-  for (final entry in sectionTimes.entries) {
-    if (entry.value.startTime.isNotEmpty && entry.key > count) {
-      count = entry.key;
-    }
-  }
-  return count;
-});
+final maxTimedSectionProvider = Provider<int>(
+  (ref) => lastTimedSection(ref.watch(sectionTimesProvider)),
+);
 
 /// 查看周（1-based）。首屏及切换当前学期后定位到当前周，
 /// 同一学期内保留用户手动选择的周。

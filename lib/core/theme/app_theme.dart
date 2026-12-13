@@ -21,45 +21,22 @@ class AppColors {
   static const outlineDark = Color(0xFF324055);
   static const textDark = Color(0xFFEDF2FC);
   static const textMutedDark = Color(0xFFA8B4C7);
-
-  /// 兼容已有课程默认色引用。
-  static const primary = primaryLight;
 }
 
 class AppTheme {
-  static final light = _build(
-    brightness: Brightness.light,
-    primary: AppColors.primaryLight,
-    background: AppColors.backgroundLight,
-    surface: AppColors.surfaceLight,
-    surfaceMuted: AppColors.surfaceMutedLight,
-    outline: AppColors.outlineLight,
-    text: AppColors.textLight,
-    textMuted: AppColors.textMutedLight,
-  );
+  static final light = _build(Brightness.light);
+  static final dark = _build(Brightness.dark);
 
-  static final dark = _build(
-    brightness: Brightness.dark,
-    primary: AppColors.primaryDark,
-    background: AppColors.backgroundDark,
-    surface: AppColors.surfaceDark,
-    surfaceMuted: AppColors.surfaceMutedDark,
-    outline: AppColors.outlineDark,
-    text: AppColors.textDark,
-    textMuted: AppColors.textMutedDark,
-  );
-
-  static ThemeData _build({
-    required Brightness brightness,
-    required Color primary,
-    required Color background,
-    required Color surface,
-    required Color surfaceMuted,
-    required Color outline,
-    required Color text,
-    required Color textMuted,
-  }) {
+  static ThemeData _build(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+    final primary = isDark ? AppColors.primaryDark : AppColors.primaryLight;
+    final background = isDark ? AppColors.backgroundDark : AppColors.backgroundLight;
+    final surface = isDark ? AppColors.surfaceDark : AppColors.surfaceLight;
+    final surfaceMuted =
+        isDark ? AppColors.surfaceMutedDark : AppColors.surfaceMutedLight;
+    final outline = isDark ? AppColors.outlineDark : AppColors.outlineLight;
+    final text = isDark ? AppColors.textDark : AppColors.textLight;
+    final textMuted = isDark ? AppColors.textMutedDark : AppColors.textMutedLight;
     final scheme = ColorScheme.fromSeed(
       seedColor: primary,
       brightness: brightness,
@@ -131,6 +108,12 @@ class AppTheme {
       borderRadius: BorderRadius.circular(16),
     );
 
+    OutlineInputBorder inputBorder(Color color, {double width = 1}) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: color, width: width),
+        );
+
     return base.copyWith(
       textTheme: textTheme,
       iconTheme: IconThemeData(color: textMuted, size: 22),
@@ -186,18 +169,9 @@ class AppTheme {
         labelStyle: TextStyle(color: textMuted),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: outline),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: outline.withAlpha(180)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: primary, width: 1.5),
-        ),
+        border: inputBorder(outline),
+        enabledBorder: inputBorder(outline.withAlpha(180)),
+        focusedBorder: inputBorder(primary, width: 1.5),
       ),
       floatingActionButtonTheme: FloatingActionButtonThemeData(
         backgroundColor: primary,

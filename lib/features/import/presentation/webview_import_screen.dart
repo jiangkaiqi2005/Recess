@@ -7,14 +7,12 @@ import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
-import 'package:recess/features/import/application/import_commit.dart';
-import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/course_platform.dart';
-import 'package:recess/data/providers/database_providers.dart';
+import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/features/import/application/course_capture_orientation.dart';
+import 'package:recess/features/import/application/import_commit.dart';
 import 'package:recess/features/import/application/webview_extraction_protocol.dart';
 import 'package:recess/features/import/application/webview_import_provider.dart';
-import 'package:recess/features/import/domain/import_course.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import '../data/school_adapter.dart';
 import 'import_confirm_dialog.dart';
@@ -79,11 +77,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
         }
       },
       onNotice: (message) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(message)),
-          );
-        }
+        if (mounted) showMessage(context, message);
       },
     );
   }
@@ -117,6 +111,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(webviewImportProvider);
+    final count = state.phase == WebviewPhase.preview ? state.selectedCount : null;
     final semester = ref.watch(activeSemesterProvider).valueOrNull;
     final previewReady = state.preview != null && state.preview!.canSubmit &&
         state.preview!.context.matches(semester);
@@ -148,12 +143,12 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
               onPressed: state.extracting ? null : _tryExtract,
               child: const Text('抓取课表'),
             ),
-          if (state.phase == WebviewPhase.preview)
+          if (count != null)
             TextButton(
-              onPressed: state.selectedCount == 0 || !previewReady
+              onPressed: count == 0 || !previewReady
                   ? null
                   : () => _confirmAndImport(state),
-              child: Text('导入 (${state.selectedCount})'),
+              child: Text('导入 ($count)'),
             ),
         ],
       ),
@@ -394,11 +389,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
 
     final theme = Theme.of(context);
     final notifier = ref.read(webviewImportProvider.notifier);
-    // 合并模式需要与现有课表比对冲突；替换模式会清空现有课表，无意义。
-    final existingCourses = state.mode == ImportMode.merge
-        ? ref.watch(scheduleCoursesProvider).valueOrNull ?? const <Course>[]
-        : const <Course>[];
-    final conflictedNames = conflictNames(state.courses, existingCourses);
+    final allSelected = state.courses.every((course) => course.selected);
     return Column(
       children: [
         Container(
@@ -413,16 +404,12 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
                   )),
               const Spacer(),
               TextButton.icon(
-                onPressed: () => notifier.toggleSelectAll(),
+                onPressed: notifier.toggleSelectAll,
                 icon: Icon(
-                  state.selectedCount == state.courses.length
-                      ? Icons.deselect
-                      : Icons.select_all,
+                  allSelected ? Icons.deselect : Icons.select_all,
                   size: 18,
                 ),
-                label: Text(state.selectedCount == state.courses.length
-                    ? '取消全选'
-                    : '全选'),
+                label: Text(allSelected ? '取消全选' : '全选'),
               ),
             ],
           ),
@@ -471,17 +458,10 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
           onPressed: notifier.backToLogin,
           child: const Text('返回重新抓取'),
         ),
-        if (conflictedNames.isNotEmpty)
-          ImportConflictBanner(
-            names: conflictedNames,
-            reason: state.mode == ImportMode.merge
-                ? '与现有课程或彼此同时段重叠'
-                : '所选课程彼此同时段重叠',
-          ),
         Expanded(
           child: ImportPreviewList(
             courses: state.courses,
-            conflictedNames: conflictedNames,
+            mode: state.mode,
             onToggle: notifier.toggle,
           ),
         ),
@@ -642,9 +622,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
       case WebviewExtractNavFailed():
         _showNavFailedDialog();
       case WebviewExtractError(:final error):
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('抓取失败：$error')),
-        );
+        showMessage(context, '抓取失败：$error');
       case WebviewExtractSilent():
         break;
     }
@@ -731,16 +709,12 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
   Future<void> _confirmAndImport(WebviewImportState state) async {
     final semester = ref.read(activeSemesterProvider).value;
     if (semester == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先创建学期')),
-      );
+      showMessage(context, '请先创建学期');
       return;
     }
     final preview = state.preview;
     if (preview == null || !preview.canSubmit || !preview.context.matches(semester)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请核对学期设置并重新抓取预览')),
-      );
+      showMessage(context, '请核对学期设置并重新抓取预览');
       return;
     }
     final submission = ImportSubmission.webview(
@@ -749,41 +723,15 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
       mode: state.mode,
       courses: state.courses,
     );
-    if (submission.isEmpty) return;
-    final existing = (await ref.read(courseRepositoryProvider)
-            .getCourses(submission.semesterId))
-        .length +
-        (await ref.read(fullWeekCourseRepositoryProvider)
-            .getAll(submission.semesterId))
-        .length;
-    if (!mounted) return;
-    final ok = await showImportConfirmDialog(
-      context,
-      mode: submission.mode,
-      importCount: submission.count,
-      existingCount: existing,
-    );
-    if (ok && mounted) await _importSelected(submission);
-  }
-
-  Future<void> _importSelected(ImportSubmission submission) async {
+    if (!await confirmImportSubmission(context, ref, submission) || !mounted) return;
     try {
       final count = await ref.read(importCommitProvider).commit(submission);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(submission.mode == ImportMode.merge
-              ? '已在现有课表中追加 $count 门课程'
-              : '已用 $count 门课程替换当前课表'),
-        ),
-      );
+      showMessage(context, importSummary(submission.mode, count), replace: true);
       context.pop();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导入失败：$e')),
-      );
+      showMessage(context, '导入失败：$e');
     }
   }
 }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:recess/core/constants/app_constants.dart';
+import 'package:recess/core/widgets/action_feedback.dart';
 import '../application/section_times_provider.dart';
 import '../domain/section_time_shift.dart';
 
@@ -208,35 +209,10 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
     }
   }
 
-  /// 覆盖全部节次时间前先确认。取消、关闭对话框或点击遮罩都不执行任何变更。
-  Future<bool> _confirmOverwrite({
-    required String title,
-    required String message,
-    required String confirmLabel,
-  }) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(confirmLabel),
-          ),
-        ],
-      ),
-    );
-    return confirmed == true;
-  }
-
   /// 「恢复默认」：确认后才走既有重置流程，替换全部节次时间。
   Future<void> _resetToDefaultWithConfirm() async {
-    final confirmed = await _confirmOverwrite(
+    final confirmed = await confirmAction(
+      context,
       title: '恢复默认节次时间',
       message: '全部节次时间将被覆盖为默认作息，自定义设置将丢失。',
       confirmLabel: '恢复',
@@ -247,7 +223,8 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
 
   /// 模板应用：选定具体模板后再确认，确认后才覆盖全部节次时间。
   Future<void> _applyTemplateWithConfirm(SectionTimeTemplate template) async {
-    final confirmed = await _confirmOverwrite(
+    final confirmed = await confirmAction(
+      context,
       title: '应用节次模板',
       message: '将应用「${template.name}」，全部节次时间将被覆盖。',
       confirmLabel: '应用',

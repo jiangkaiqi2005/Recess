@@ -1,7 +1,7 @@
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/features/course/domain/course_clock.dart';
-import 'package:recess/features/settings/application/section_times_provider.dart';
+import 'package:recess/features/settings/domain/section_time.dart';
 
 /// 今日某一门课的状态（相对当前时刻）。
 enum CourseStatus {
@@ -75,20 +75,13 @@ List<Course> filterCourses(List<Course> courses, String query) {
       .toList(growable: false);
 }
 
-/// 周视图显示的节次数：取「最后一个设了时间的节次」与「本学期课程最大
-/// endSection」中较大者；没有节次设了时间时只看课程，且至少显示 1 节。
-int visibleSectionCount({
-  required Map<int, SectionTime> sectionTimes,
-  required Iterable<Course> courses,
-}) {
+/// 作息时间表中最后一个设了开始时间的节次号（至少为 1）。
+int lastTimedSection(Map<int, SectionTime> sectionTimes) {
   var count = 1;
   for (final entry in sectionTimes.entries) {
     if (entry.value.startTime.isNotEmpty && entry.key > count) {
       count = entry.key;
     }
-  }
-  for (final c in courses) {
-    if (c.endSection > count) count = c.endSection;
   }
   return count;
 }

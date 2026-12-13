@@ -1,6 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/node_extractor.dart';
 import 'support/webview_parse_helper.dart';
 import 'package:recess/features/import/data/school_adapter.dart';
 import 'package:recess/features/import/data/configured_school_adapter.dart';
@@ -245,22 +245,7 @@ Future<List<dynamic>> runWeekFixture(
         this.responseText = ${jsonEncode(response)};
       };
     };
-    const result = ${totalWeeks == null ? adapter.extractJs : adapter.extractForSemester(totalWeeks)};
-    process.stdout.write(result);
   ''';
-  final directory = await Directory.systemTemp.createTemp('recess_weeks_');
-  final file = File('${directory.path}/fixture.js');
-  try {
-    await file.writeAsString(script);
-    final result = await Process.run(
-      'node',
-      [file.path],
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-    );
-    expect(result.exitCode, 0, reason: result.stderr.toString());
-    return jsonDecode(result.stdout as String) as List<dynamic>;
-  } finally {
-    await directory.delete(recursive: true);
-  }
+  return await runAdapterExtractor(adapter, script, totalWeeks: totalWeeks, tag: 'weeks')
+      as List<dynamic>;
 }

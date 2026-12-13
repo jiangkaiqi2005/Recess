@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/course_platform.dart';
+import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/load_failed_view.dart';
 import 'package:recess/features/course/application/course_form_provider.dart';
 import 'package:recess/features/course/application/course_platforms_provider.dart';
@@ -112,63 +113,38 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
     }
   }
 
-  Future<bool> _confirmDiscard() async {
-    final discard = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('放弃修改？'),
-        content: const Text('你有未保存的修改，确定要放弃吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('继续编辑'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('放弃'),
-          ),
-        ],
-      ),
-    );
-    return discard == true;
-  }
+  Future<bool> _confirmDiscard() => confirmAction(
+        context,
+        title: '放弃修改？',
+        message: '你有未保存的修改，确定要放弃吗？',
+        cancelLabel: '继续编辑',
+        confirmLabel: '放弃',
+      );
 
   Future<void> _save(BuildContext context) async {
     final course = ref.read(courseFormProvider);
     if (course.name.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请填写课程名称')),
-      );
+      showMessage(context, '请填写课程名称');
       return;
     }
-    bool? ok;
     try {
-      ok = await ref.read(courseFormProvider.notifier).save(
+      final result = await ref.read(courseFormProvider.notifier).save(
             platforms: ref
                 .read(coursePlatformsFormProvider.notifier)
                 .pendingForCurrentName,
           );
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('保存失败：$e')),
-        );
+      if (!context.mounted) return;
+      switch (result) {
+        case null:
+          showMessage(context, '请至少选择一周，否则课程不会显示');
+        case false:
+          showMessage(context, '请先在「学期管理」中创建学期');
+        case true:
+          context.pop();
       }
-      return;
+    } catch (e) {
+      if (context.mounted) showMessage(context, '保存失败：$e');
     }
-    if (ok == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请至少选择一周，否则课程不会显示')),
-      );
-      return;
-    }
-    if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先在「学期管理」中创建学期')),
-      );
-      return;
-    }
-    if (context.mounted) context.pop();
   }
 }
 
@@ -190,35 +166,22 @@ class CourseFormBody extends ConsumerStatefulWidget {
 }
 
 class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
-  late final TextEditingController _nameCtrl;
-  late final TextEditingController _teacherCtrl;
-  late final TextEditingController _locationCtrl;
-  late final TextEditingController _notesCtrl;
+  late final _nameCtrl = _controller(widget.initial.name, (text) {
+    ref.read(courseFormProvider.notifier).setName(text);
+    // 平台按课程名归属：名字一变，列表跟着换成新名字下的平台。
+    ref.read(coursePlatformsFormProvider.notifier).setCourseName(text);
+  });
+  late final _teacherCtrl = _controller(widget.initial.teacher,
+      (text) => ref.read(courseFormProvider.notifier).setTeacher(text));
+  late final _locationCtrl = _controller(widget.initial.location,
+      (text) => ref.read(courseFormProvider.notifier).setLocation(text));
+  late final _notesCtrl = _controller(widget.initial.notes,
+      (text) => ref.read(courseFormProvider.notifier).setNotes(text));
 
-  @override
-  void initState() {
-    super.initState();
-    _nameCtrl = TextEditingController(text: widget.initial.name);
-    _teacherCtrl = TextEditingController(text: widget.initial.teacher ?? '');
-    _locationCtrl = TextEditingController(text: widget.initial.location ?? '');
-    _notesCtrl = TextEditingController(text: widget.initial.notes ?? '');
-
-    _nameCtrl.addListener(() {
-      ref.read(courseFormProvider.notifier).setName(_nameCtrl.text);
-      // 平台按课程名归属：名字一变，列表跟着换成新名字下的平台。
-      ref
-          .read(coursePlatformsFormProvider.notifier)
-          .setCourseName(_nameCtrl.text);
-    });
-    _teacherCtrl.addListener(() {
-      ref.read(courseFormProvider.notifier).setTeacher(_teacherCtrl.text);
-    });
-    _locationCtrl.addListener(() {
-      ref.read(courseFormProvider.notifier).setLocation(_locationCtrl.text);
-    });
-    _notesCtrl.addListener(() {
-      ref.read(courseFormProvider.notifier).setNotes(_notesCtrl.text);
-    });
+  TextEditingController _controller(String? value, ValueChanged<String> update) {
+    final controller = TextEditingController(text: value ?? '');
+    controller.addListener(() => update(controller.text));
+    return controller;
   }
 
   @override
@@ -237,34 +200,13 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
       padding: const EdgeInsets.all(16),
       children: [
         const _FieldLabel('课程名称'),
-        TextField(
-          controller: _nameCtrl,
-          decoration: const InputDecoration(
-            hintText: '如：高等数学',
-            border: OutlineInputBorder(),
-          ),
-          textInputAction: TextInputAction.next,
-        ),
+        _input(_nameCtrl, '如：高等数学'),
         const SizedBox(height: 16),
         const _FieldLabel('教师'),
-        TextField(
-          controller: _teacherCtrl,
-          decoration: const InputDecoration(
-            hintText: '选填',
-            border: OutlineInputBorder(),
-          ),
-          textInputAction: TextInputAction.next,
-        ),
+        _input(_teacherCtrl, '选填'),
         const SizedBox(height: 16),
         const _FieldLabel('教室'),
-        TextField(
-          controller: _locationCtrl,
-          decoration: const InputDecoration(
-            hintText: '选填，如：教三-201',
-            border: OutlineInputBorder(),
-          ),
-          textInputAction: TextInputAction.next,
-        ),
+        _input(_locationCtrl, '选填，如：教三-201'),
         if (!widget.fullWeek) ...const [
           SizedBox(height: 20),
           _FieldLabel('星期'),
@@ -285,14 +227,7 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
         ],
         const SizedBox(height: 20),
         const _FieldLabel('备注'),
-        TextField(
-          controller: _notesCtrl,
-          decoration: const InputDecoration(
-            hintText: '选填',
-            border: OutlineInputBorder(),
-          ),
-          maxLines: 3,
-        ),
+        _input(_notesCtrl, '选填', lines: 3),
         if (widget.isEdit) ...[
           const SizedBox(height: 24),
           TextButton.icon(
@@ -308,42 +243,34 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
     );
   }
 
+  Widget _input(TextEditingController controller, String hint, {int lines = 1}) {
+    return TextField(
+      controller: controller,
+      decoration: InputDecoration(hintText: hint, border: const OutlineInputBorder()),
+      textInputAction: lines == 1 ? TextInputAction.next : null,
+      maxLines: lines,
+    );
+  }
+
   Future<void> _delete(BuildContext context) async {
     final id = widget.initial.id;
     if (id.isEmpty) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除课程'),
-        content: const Text('确定要删除这门课程吗？此操作不可撤销。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await confirmAction(
+      context,
+      title: '删除课程',
+      message: '确定要删除这门课程吗？此操作不可撤销。',
+      confirmLabel: '删除',
     );
-    if (confirmed == true) {
-      try {
-        if (widget.fullWeek) {
-          await ref.read(fullWeekCourseRepositoryProvider).delete(id);
-        } else {
-          await ref.read(courseRepositoryProvider).delete(id);
-        }
-      } catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('删除失败：$e')),
-          );
-        }
-        return;
+    if (!confirmed || !context.mounted) return;
+    try {
+      if (widget.fullWeek) {
+        await ref.read(fullWeekCourseRepositoryProvider).delete(id);
+      } else {
+        await ref.read(courseRepositoryProvider).delete(id);
       }
       if (context.mounted) context.pop();
+    } catch (e) {
+      if (context.mounted) showMessage(context, '删除失败：$e');
     }
   }
 }
@@ -452,6 +379,9 @@ class _WeeksSelector extends ConsumerWidget {
     );
     final theme = Theme.of(context);
     final weekSet = weeks.toSet();
+    final form = ref.read(courseFormProvider.notifier);
+    Widget action(String label, VoidCallback onPressed) =>
+        TextButton(onPressed: onPressed, child: Text(label));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -459,35 +389,12 @@ class _WeeksSelector extends ConsumerWidget {
           spacing: 6,
           runSpacing: 4,
           children: [
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .setAllWeeks(List.generate(totalWeeks, (i) => i + 1)),
-              child: const Text('全选'),
-            ),
-            TextButton(
-              onPressed: () =>
-                  ref.read(courseFormProvider.notifier).clearWeeks(),
-              child: const Text('清空'),
-            ),
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .setOddWeeks(totalWeeks),
-              child: const Text('单周'),
-            ),
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .setEvenWeeks(totalWeeks),
-              child: const Text('双周'),
-            ),
-            TextButton(
-              onPressed: () => ref
-                  .read(courseFormProvider.notifier)
-                  .invertWeeks(totalWeeks),
-              child: const Text('反选'),
-            ),
+            action('全选', () =>
+                form.setAllWeeks(List.generate(totalWeeks, (i) => i + 1))),
+            action('清空', form.clearWeeks),
+            action('单周', () => form.setOddWeeks(totalWeeks)),
+            action('双周', () => form.setEvenWeeks(totalWeeks)),
+            action('反选', () => form.invertWeeks(totalWeeks)),
           ],
         ),
         Row(
@@ -504,8 +411,7 @@ class _WeeksSelector extends ConsumerWidget {
             return FilterChip(
               label: Text('$w'),
               selected: weekSet.contains(w),
-              onSelected: (_) =>
-                  ref.read(courseFormProvider.notifier).toggleWeek(w),
+              onSelected: (_) => form.toggleWeek(w),
             );
           }),
         ),

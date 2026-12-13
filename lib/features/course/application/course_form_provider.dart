@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
-import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/course_platform.dart';
 import 'package:recess/core/models/full_week_course.dart';
@@ -47,22 +46,12 @@ final courseInitialProvider =
     );
   }
 
-  // 处理复制课程：copy:<courseId>
-  if (courseId != null && courseId.startsWith('copy:')) {
-    final originalId = courseId.substring(5);
-    final original = await courseRepo.getCourse(originalId);
-    if (original != null) {
-      return original.copyWith(id: '', name: '${original.name}（副本）');
-    }
-    throw StateError('课程不存在：$originalId');
-  }
-
   if (courseId != null && courseId.isNotEmpty) {
-    final existing = await courseRepo.getCourse(courseId);
-    if (existing != null) return existing;
-    // Course not found for the given ID — could be deleted or invalid.
-    // Throw so the UI can show an error instead of silently creating a blank course.
-    throw StateError('课程不存在：$courseId');
+    final copy = courseId.startsWith('copy:');
+    final id = copy ? courseId.substring(5) : courseId;
+    final course = await courseRepo.getCourse(id);
+    if (course == null) throw StateError('课程不存在：$id');
+    return copy ? course.copyWith(id: '', name: '${course.name}（副本）') : course;
   }
 
   final semester = await semesterRepo.getActiveSemester();
@@ -75,7 +64,6 @@ final courseInitialProvider =
     startSection: 1,
     endSection: 2,
     weeks: List.generate(totalWeeks, (i) => i + 1),
-    colorValue: AppConstants.defaultCourseColor,
   );
 });
 
@@ -103,8 +91,6 @@ class CourseFormNotifier extends StateNotifier<Course> {
           dayOfWeek: 1,
           startSection: 1,
           endSection: 2,
-          weeks: [],
-          colorValue: AppConstants.defaultCourseColor,
         ));
 
   bool _initialized = false;
@@ -130,41 +116,14 @@ class CourseFormNotifier extends StateNotifier<Course> {
 
   void setName(String v) => state = state.copyWith(name: v);
 
-  void setTeacher(String v) => state = _withOptionalText(
-        teacher: v.isEmpty ? null : v,
-        location: state.location,
-        notes: state.notes,
-      );
+  void setTeacher(String v) =>
+      state = state.copyWith(teacher: v, clearEmptyText: true);
 
-  void setLocation(String v) => state = _withOptionalText(
-        teacher: state.teacher,
-        location: v.isEmpty ? null : v,
-        notes: state.notes,
-      );
+  void setLocation(String v) =>
+      state = state.copyWith(location: v, clearEmptyText: true);
 
-  /// [Course.copyWith] 把 null 当作「不修改」，清空教师、教室、备注时
-  /// 用它会留下旧值，所以这三项按给定值重建草稿。
-  Course _withOptionalText({
-    required String? teacher,
-    required String? location,
-    required String? notes,
-  }) =>
-      Course(
-        id: state.id,
-        semesterId: state.semesterId,
-        name: state.name,
-        teacher: teacher,
-        location: location,
-        dayOfWeek: state.dayOfWeek,
-        startSection: state.startSection,
-        endSection: state.endSection,
-        startTime: state.startTime,
-        endTime: state.endTime,
-        useExplicitTimes: state.useExplicitTimes,
-        weeks: state.weeks,
-        colorValue: state.colorValue,
-        notes: notes,
-      );
+  void setNotes(String v) =>
+      state = state.copyWith(notes: v, clearEmptyText: true);
 
   void setDayOfWeek(int d) => state = state.copyWith(dayOfWeek: d);
 
@@ -181,11 +140,7 @@ class CourseFormNotifier extends StateNotifier<Course> {
   void toggleWeek(int w, {int maxWeek = 40}) {
     if (w < 1 || w > maxWeek) return;
     final set = {...state.weeks};
-    if (set.contains(w)) {
-      set.remove(w);
-    } else {
-      set.add(w);
-    }
+    if (!set.add(w)) set.remove(w);
     state = state.copyWith(weeks: set.toList()..sort());
   }
 
@@ -194,16 +149,12 @@ class CourseFormNotifier extends StateNotifier<Course> {
 
   void clearWeeks() => state = state.copyWith(weeks: const []);
 
-  /// 选择单周（奇数周）。
-  void setOddWeeks(int maxWeek) {
-    final odd = [for (var i = 1; i <= maxWeek; i += 2) i];
-    state = state.copyWith(weeks: odd);
-  }
+  void setOddWeeks(int maxWeek) => _setAlternateWeeks(1, maxWeek);
 
-  /// 选择双周（偶数周）。
-  void setEvenWeeks(int maxWeek) {
-    final even = [for (var i = 2; i <= maxWeek; i += 2) i];
-    state = state.copyWith(weeks: even);
+  void setEvenWeeks(int maxWeek) => _setAlternateWeeks(2, maxWeek);
+
+  void _setAlternateWeeks(int first, int last) {
+    state = state.copyWith(weeks: [for (var w = first; w <= last; w += 2) w]);
   }
 
   /// 反选周次。
@@ -217,12 +168,6 @@ class CourseFormNotifier extends StateNotifier<Course> {
   }
 
   void setColor(int v) => state = state.copyWith(colorValue: v);
-
-  void setNotes(String v) => state = _withOptionalText(
-        teacher: state.teacher,
-        location: state.location,
-        notes: v.isEmpty ? null : v,
-      );
 
   /// 保存：新增时生成 id，编辑时沿用。
   /// 无学期时返回 false；无周次时返回 null（课程不会显示）；

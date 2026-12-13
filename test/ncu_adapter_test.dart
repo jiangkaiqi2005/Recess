@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'support/node_extractor.dart';
 import 'package:recess/features/import/data/ncu_adapter.dart';
@@ -57,6 +54,18 @@ void main() {
       'endSection': 4,
       'weeks': [1, 3, 5, 7],
     });
+  });
+
+  test('学年字段无法编码时保留页面表格回退', () async {
+    final courses = await _runExtractor(r'''
+      global.window = {};
+      global.document = {
+        querySelector: s => ({value: s.includes('xnm') ? '\uD800' : '12'}),
+        querySelectorAll: s => s.startsWith('td,')
+            ? [{innerText: '线性代数\n周二第3-4节{第2-8周}\n测试楼'}] : []
+      };
+    ''');
+    expect(courses.single['name'], '线性代数');
   });
 
   test('新平台跳过旧接口并使用 data 属性表格兜底', () async {
@@ -263,33 +272,8 @@ void main() {
   });
 }
 
-Future<List<Map<String, dynamic>>> _runExtractor(String setup) async {
-  final result = await _runExtractorRaw(setup);
-  expect(result, isA<List<dynamic>>(), reason: '期望课程数组，实际: $result');
-  return (result as List).cast<Map<String, dynamic>>();
-}
+Future<List<Map<String, dynamic>>> _runExtractor(String setup) =>
+    runAdapterCourses(NcuAdapter(), setup, tag: 'ncu');
 
-Future<dynamic> _runExtractorRaw(String setup) async {
-  final script = '''
-    $setup
-    const result = ${NcuAdapter().extractJs};
-    process.stdout.write(result);
-  ''';
-  final file = File(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}'
-    'recess_ncu_${DateTime.now().microsecondsSinceEpoch}.js',
-  );
-  await file.writeAsString(script);
-  try {
-    final result = await Process.run(
-      'node',
-      [file.path],
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-    );
-    expect(result.exitCode, 0, reason: result.stderr as String?);
-    return jsonDecode(result.stdout as String);
-  } finally {
-    if (await file.exists()) await file.delete();
-  }
-}
+Future<dynamic> _runExtractorRaw(String setup) =>
+    runAdapterExtractor(NcuAdapter(), setup, tag: 'ncu');

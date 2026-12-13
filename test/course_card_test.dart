@@ -22,19 +22,27 @@ void main() {
     WidgetTester tester, {
     required Size size,
     Brightness brightness = Brightness.light,
+    Course data = course,
+    VoidCallback onTap = _noop,
+    VoidCallback onLongPress = _noop,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(brightness: brightness),
+        themeAnimationDuration: Duration.zero,
         home: Scaffold(
           body: Center(
             child: SizedBox(
               width: size.width,
               height: size.height,
-              child: const CourseCard(
-                course: course,
-                onTap: _noop,
-                onLongPress: _noop,
+              child: Builder(
+                builder: (context) => CourseCard(
+                  course: data,
+                  style: CourseCardStyle.of(context),
+                  cardHeight: size.height,
+                  onTap: onTap,
+                  onLongPress: onLongPress,
+                ),
               ),
             ),
           ),
@@ -82,6 +90,21 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('读屏点击或长按课程卡片各触发一次对应操作', (tester) async {
+    final actions = <String>[];
+    await pumpCard(
+      tester,
+      size: const Size(42, 104),
+      onTap: () => actions.add('详情'),
+      onLongPress: () => actions.add('编辑'),
+    );
+    final card = find.semantics.byLabel(RegExp('云计算与大数据'));
+    tester.semantics.tap(card);
+    tester.semantics.longPress(card);
+    await tester.pump();
+    expect(actions, ['详情', '编辑']);
+  });
+
   testWidgets('按卡片高度计算最大行数，矮卡片截断不溢出', (tester) async {
     await pumpCard(tester, size: const Size(42, 104));
     final tall = tester.widget<Text>(find.byKey(const Key('course-card-text')));
@@ -122,20 +145,11 @@ void main() {
     for (final value in [...legacy, ...AppConstants.coursePalette]) {
       for (final brightness in Brightness.values) {
         final index = AppConstants.coursePaletteIndex(value)!;
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: ThemeData(brightness: brightness),
-            themeAnimationDuration: Duration.zero,
-            home: SizedBox(
-              width: 42,
-              height: 104,
-              child: CourseCard(
-                course: course.copyWith(colorValue: value),
-                onTap: _noop,
-                onLongPress: _noop,
-              ),
-            ),
-          ),
+        await pumpCard(
+          tester,
+          size: const Size(42, 104),
+          brightness: brightness,
+          data: course.copyWith(colorValue: value),
         );
         await tester.pump();
         final decorated = tester.widget<DecoratedBox>(

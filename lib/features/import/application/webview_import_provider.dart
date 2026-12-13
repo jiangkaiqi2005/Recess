@@ -46,8 +46,7 @@ class WebviewImportState {
     preview: preview ?? this.preview,
   );
 
-  int get selectedCount =>
-      courses.where((c) => c.selected).fold<int>(0, (n, c) => n + 1);
+  int get selectedCount => courses.where((c) => c.selected).length;
 }
 
 /// WebView 导入控制器：管理阶段、抓取中状态与课程勾选。
@@ -90,8 +89,7 @@ class WebviewImportNotifier extends StateNotifier<WebviewImportState> {
 
   /// 全选 ⇄ 取消全选（全部已选时清空，否则全选）。
   void toggleSelectAll() {
-    final all = state.courses.length > 0 &&
-        state.selectedCount == state.courses.length;
+    final all = state.courses.every((c) => c.selected);
     state = state.copyWith(
       courses: state.courses.map((c) => c.withSelected(!all)).toList(),
     );

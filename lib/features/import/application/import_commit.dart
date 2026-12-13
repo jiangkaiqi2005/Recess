@@ -56,9 +56,7 @@ class ImportSubmission {
     return ImportSubmission._(
       semesterId,
       mode,
-      selected
-          .map((c) => c.toCourse(semesterId).copyWith(id: const Uuid().v4()))
-          .toList(),
+      [for (final c in selected) c.toCourse(semesterId, id: const Uuid().v4())],
       platformsForImportedCourses(platforms, selected),
     );
   }
@@ -140,11 +138,10 @@ class ImportCommit {
             submission.semesterId != context.semesterId) {
           throw StateError('学期设置已改变，请重新抓取并预览');
         }
-        final allWeeks = [
-          for (final c in submission.courses) ...c.weeks,
-          for (final c in submission.fullWeekCourses) ...c.weeks,
-        ];
-        if (allWeeks.any((w) => w > context.totalWeeks)) {
+        bool outsideSemester(SemesterCourse c) =>
+            c.weeks.any((week) => week > context.totalWeeks);
+        if (submission.courses.any(outsideSemester) ||
+            submission.fullWeekCourses.any(outsideSemester)) {
           throw StateError('明确周次超出本地学期，请先核对调整学期并重新预览');
         }
       }

@@ -189,55 +189,29 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         views.setOnClickPendingIntent(R.id.widget_item_root, launchIntent)
         views.setOnClickPendingIntent(R.id.widget_empty, launchIntent)
 
-        when (selection.mode) {
-            WidgetDisplayMode.TODAY -> {
-                views.setViewVisibility(R.id.widget_list, View.VISIBLE)
-                views.setViewVisibility(R.id.widget_fallback, View.GONE)
-                views.setViewVisibility(R.id.widget_empty, View.GONE)
-            }
-
+        val activeView = when (selection.mode) {
+            WidgetDisplayMode.TODAY -> R.id.widget_list
             WidgetDisplayMode.NEXT -> {
-                views.setViewVisibility(R.id.widget_list, View.GONE)
-                views.setViewVisibility(R.id.widget_fallback, View.VISIBLE)
-                views.setViewVisibility(R.id.widget_empty, View.GONE)
-                renderNextOccurrence(context, views, selection)
+                views.setTextViewText(R.id.widget_capsule, selection.capsule.orEmpty())
+                views.bindOccurrence(context, selection.occurrences.first())
+                R.id.widget_fallback
             }
-
-            WidgetDisplayMode.SEMESTER_ENDED,
-            WidgetDisplayMode.NOT_LOADED -> {
-                views.setViewVisibility(R.id.widget_list, View.GONE)
-                views.setViewVisibility(R.id.widget_fallback, View.GONE)
-                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
-                views.setTextViewText(
-                    R.id.widget_empty,
-                    if (selection.mode == WidgetDisplayMode.SEMESTER_ENDED) {
-                        "本学期课程已结束"
-                    } else {
-                        "打开 Recess 加载课表"
-                    }
-                )
+            WidgetDisplayMode.SEMESTER_ENDED, WidgetDisplayMode.NOT_LOADED -> {
+                val message = if (selection.mode == WidgetDisplayMode.SEMESTER_ENDED) {
+                    "本学期课程已结束"
+                } else {
+                    "打开 Recess 加载课表"
+                }
+                views.setTextViewText(R.id.widget_empty, message)
+                R.id.widget_empty
             }
         }
 
+        // 桌面可能复用旧视图，三个区域的可见性每次都要设置。
+        for (id in intArrayOf(R.id.widget_list, R.id.widget_fallback, R.id.widget_empty)) {
+            views.setViewVisibility(id, if (id == activeView) View.VISIBLE else View.GONE)
+        }
         appWidgetManager.updateAppWidget(appWidgetId, views)
-    }
-
-    /** 兜底条目与列表条目同构：色条 + 课程名 / 时间段 / 地点，不能滚动。 */
-    private fun renderNextOccurrence(
-        context: Context,
-        views: RemoteViews,
-        selection: WidgetSelection
-    ) {
-        val occurrence = selection.occurrences.first()
-        views.setTextViewText(R.id.widget_capsule, selection.capsule.orEmpty())
-        views.setTextViewText(R.id.widget_item_name, occurrence.name)
-        views.setTextViewText(R.id.widget_item_time, WidgetText.timeLine(occurrence))
-        views.setTextViewText(R.id.widget_item_location, occurrence.location)
-        views.setInt(
-            R.id.widget_item_bar,
-            "setBackgroundColor",
-            widgetBarColor(context, occurrence)
-        )
     }
 
     /** 点击小组件任意位置打开 App 的课表页（普通启动，不使用深链）。 */

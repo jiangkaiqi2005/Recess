@@ -43,20 +43,7 @@ class CourseSearchDelegate extends SearchDelegate<Course?> {
   }
 
   @override
-  Widget buildSuggestions(BuildContext context) {
-    if (query.trim().isEmpty) {
-      return const _EmptyHint(text: '输入关键词搜索课程');
-    }
-    final results = _results();
-    if (results.isEmpty) return const _EmptyHint(text: '没有匹配的课程');
-    return ListView.builder(
-      itemCount: results.length,
-      itemBuilder: (context, i) => _ResultTile(
-        course: results[i],
-        onTap: () => close(context, results[i]),
-      ),
-    );
-  }
+  Widget buildSuggestions(BuildContext context) => buildResults(context);
 
   @override
   Widget buildResults(BuildContext context) {

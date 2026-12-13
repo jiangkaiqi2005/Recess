@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:recess/core/models/course.dart';
+import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
@@ -146,20 +147,16 @@ void main() {
 
     test('课程都在已设时间的节次内时，显示到最后一个设了时间的节次', () {
       expect(
-        visibleSectionCount(
-          sectionTimes: timed,
-          courses: [_c('a', 1, 1, 2), _c('b', 3, 9, 11)],
-        ),
+        CourseWeekIndex.fromCourses([_c('a', 1, 1, 2), _c('b', 3, 9, 11)])
+            .visibleSectionCount(lastTimedSection(timed)),
         12,
       );
     });
 
     test('有课程晚于最后一个设了时间的节次时，显示到该课程结束', () {
       expect(
-        visibleSectionCount(
-          sectionTimes: timed,
-          courses: [_c('a', 1, 1, 2), _c('b', 3, 13, 14)],
-        ),
+        CourseWeekIndex.fromCourses([_c('a', 1, 1, 2), _c('b', 3, 13, 14)])
+            .visibleSectionCount(lastTimedSection(timed)),
         14,
       );
     });
@@ -169,20 +166,16 @@ void main() {
         for (var i = 1; i <= 16; i++) i: const SectionTime('', 45),
       };
       expect(
-        visibleSectionCount(
-          sectionTimes: untimed,
-          courses: [_c('a', 1, 3, 5)],
-        ),
+        CourseWeekIndex.fromCourses([_c('a', 1, 3, 5)])
+            .visibleSectionCount(lastTimedSection(untimed)),
         5,
       );
     });
 
     test('既没有设时间也没有课程时至少显示 1 节', () {
       expect(
-        visibleSectionCount(
-          sectionTimes: {1: const SectionTime('', 45)},
-          courses: const [],
-        ),
+        CourseWeekIndex.fromCourses(const [])
+            .visibleSectionCount(lastTimedSection({1: const SectionTime('', 45)})),
         1,
       );
     });

@@ -47,16 +47,10 @@ try {
     $version = $versionLine.Matches[0].Groups[1].Value.Split('+')[0]
     $releaseDirectory = Join-Path $projectRoot 'build/release'
     New-Item -ItemType Directory -Force -Path $releaseDirectory | Out-Null
-    # Apply the installer entry point alongside the manifest and FileProvider paths.
+    # 与发布工作流共用整套 Android 模板，避免本地构建遗漏小组件文件。
     Copy-Item -LiteralPath native_templates/android/app/build.gradle.kts -Destination android/app/build.gradle.kts -Force
-    $mainActivityPath = Join-Path $projectRoot 'android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess'
-    New-Item -ItemType Directory -Force -Path $mainActivityPath | Out-Null
-    Copy-Item -LiteralPath native_templates/android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt -Destination $mainActivityPath -Force
-    $widgetPath = 'android/app/src/main/java/io/github/jiangkaiqi2005/recess'
-    Copy-Item -LiteralPath "native_templates/$widgetPath/WidgetData.kt", "native_templates/$widgetPath/CourseWidgetProvider.kt" -Destination $widgetPath -Force
-    Copy-Item -LiteralPath native_templates/android/app/src/main/AndroidManifest.xml -Destination android/app/src/main/AndroidManifest.xml -Force
-    Copy-Item -LiteralPath native_templates/android/app/src/main/res/xml/filepaths.xml -Destination android/app/src/main/res/xml/filepaths.xml -Force
-    Copy-Item -LiteralPath native_templates/android/app/src/main/res/xml/network_security_config.xml -Destination android/app/src/main/res/xml/network_security_config.xml -Force
+    Get-ChildItem -LiteralPath native_templates/android/app/src/main |
+        Copy-Item -Destination android/app/src/main -Recurse -Force
     $targets = [ordered]@{
         'android' = 'android-arm,android-arm64,android-x64'
         'arm64-v8a' = 'android-arm64'

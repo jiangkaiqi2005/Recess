@@ -1,7 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
+import 'support/node_extractor.dart';
 import 'package:recess/features/import/data/configured_school_adapter.dart';
 import 'package:recess/features/import/data/jufe_adapter.dart';
 import 'package:recess/features/import/data/ncu_adapter.dart';
@@ -143,36 +141,79 @@ void main() {
           }] });
         };
       };
-      const result = ${adapter.extractJs};
-      process.stdout.write(result);
     ''';
-    final file = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}'
-      'recess_zhengfang_${DateTime.now().microsecondsSinceEpoch}.js',
+    final courses = await runAdapterCourses(
+      adapter, script, tag: 'zhengfang',
     );
-    await file.writeAsString(script);
-    try {
-      final result = await Process.run(
-        'node',
-        [file.path],
-        stdoutEncoding: utf8,
-        stderrEncoding: utf8,
-      );
-      expect(result.exitCode, 0, reason: result.stderr as String?);
-      final courses = jsonDecode(result.stdout as String) as List<dynamic>;
-      expect(courses, hasLength(1));
-      expect(courses.single, {
-        'name': '高等数学',
-        'teacher': '张老师',
-        'location': '东教101',
-        'dayOfWeek': 3,
-        'startSection': 3,
-        'endSection': 4,
-        'weeks': [1, 3, 5, 7],
-      });
-    } finally {
-      if (await file.exists()) await file.delete();
-    }
+    expect(courses, hasLength(1));
+    expect(courses.single, {
+      'name': '高等数学',
+      'teacher': '张老师',
+      'location': '东教101',
+      'dayOfWeek': 3,
+      'startSection': 3,
+      'endSection': 4,
+      'weeks': [1, 3, 5, 7],
+    });
+  });
+
+  test('正方第一个地址失败时按顺序回退，保留无效记录供预览统计', () async {
+    final adapter = schoolAdapters.singleWhere((s) => s.schoolName == '浙江大学');
+    final (courses, requests) = await runAdapterExtractorProbe(
+      adapter,
+      r'''
+        const calls = [];
+        global.window = { location: { pathname: '/school/jwglxt/kbcx/index.html' } };
+        global.document = {
+          querySelector: s => ({value: s.includes('xnm') ? '2026' : '12'})
+        };
+        global.XMLHttpRequest = function() {
+          this.open = (method, url) => this.url = url;
+          this.setRequestHeader = () => {};
+          this.send = body => {
+            calls.push([this.url, body]);
+            this.status = 200;
+            this.responseText = calls.length === 1 ? 'invalid' : JSON.stringify({
+              rows: [null, {kcmc: '高数', xqj: 2, jcs: '3-4', zcd: '1-2周'}]
+            });
+          };
+        };
+      ''',
+      probe: 'calls',
+      tag: 'zhengfang_retry',
+    );
+    expect(requests, [
+      ['/school/jwglxt/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N253508', 'xnm=2026&xqm=12'],
+      ['/school/jwglxt/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151', 'xnm=2026&xqm=12'],
+    ]);
+    expect(courses, hasLength(2));
+    expect(courses.first, isNull);
+    expect(courses.last['name'], '高数');
+  });
+
+  test('正方已解析部分课程时遇到损坏字段，不混入备用地址的课表', () async {
+    final adapter = schoolAdapters.singleWhere((s) => s.schoolName == '浙江大学');
+    final (courses, calls) = await runAdapterExtractorProbe(
+      adapter,
+      r'''
+        let calls = 0;
+        global.window = {location: {pathname: '/jwglxt/'}};
+        global.document = {querySelector: () => null};
+        global.XMLHttpRequest = function() {
+          this.open = this.setRequestHeader = () => {};
+          this.send = () => {
+            this.status = 200;
+            this.responseText = JSON.stringify({kbList: [
+              {kcmc: ++calls === 1 ? '高数' : '物理', xqj: 2, jcs: '3-4', zcd: '1-2周'},
+              {kcmc: {toString: 'bad'}}
+            ]});
+          };
+        };
+      ''',
+      probe: 'calls',
+    );
+    expect(calls, 1);
+    expect(courses.single['name'], '高数');
   });
 
   test('未知产品学校明确标记为通用抓取', () {

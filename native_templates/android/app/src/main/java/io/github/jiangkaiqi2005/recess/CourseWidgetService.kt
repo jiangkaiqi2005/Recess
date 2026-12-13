@@ -63,16 +63,7 @@ private class CourseWidgetFactory(private val context: Context) :
             0
         }
         views.setViewPadding(R.id.widget_item_root, 0, topPadding, 0, 0)
-        views.setTextViewText(R.id.widget_item_name, occurrence.name)
-        views.setTextViewText(R.id.widget_item_time, WidgetText.timeLine(occurrence))
-        // 地点始终占一行（没有地点时留空），保证色条在三条文字之间拉伸、
-        // 且不同课次的行高一致。
-        views.setTextViewText(R.id.widget_item_location, occurrence.location)
-        views.setInt(
-            R.id.widget_item_bar,
-            "setBackgroundColor",
-            widgetBarColor(context, occurrence)
-        )
+        views.bindOccurrence(context, occurrence)
         // ListView 条目必须设置 fill-in Intent 才会响应 Provider 的点击模板；
         // 模板直接拉起 App、不读取条目位置，因此这里放空 Intent，不携带死数据。
         views.setOnClickFillInIntent(R.id.widget_item_root, Intent())

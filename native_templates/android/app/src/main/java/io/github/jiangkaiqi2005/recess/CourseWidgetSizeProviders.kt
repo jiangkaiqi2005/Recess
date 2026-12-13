@@ -19,6 +19,5 @@ class CourseWidget4x2Provider : CourseWidgetProvider() {
     override val ratioHeight = 1
 }
 
-class CourseWidget4x4Provider : CourseWidgetProvider() {
-    override val layoutId = R.layout.course_widget_4x4
-}
+// 4×4 与 2×2 都是正方形，保留独立的桌面入口和尺寸配置。
+class CourseWidget4x4Provider : CourseWidgetProvider()

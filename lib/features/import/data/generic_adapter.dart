@@ -37,9 +37,16 @@ class GenericAdapter extends SchoolAdapter {
   String get extractJs => commonExtractJs;
 
   /// 可供按学校配置的适配器复用的通用 DOM 抽取脚本。
-  static final String commonExtractJs = r'''
-(function() {
-''' + schoolExtractionRuntimeJs + r'''
+  static final commonExtractJs = _wrap(schoolExtractionRuntimeJs);
+
+  /// 在已有提取运行时的专用脚本中回退，独立作用域隔离各自的结果和去重状态。
+  static final fallbackJs = _wrap('');
+
+  // 按需组装，避免 AOT 在每个入口的常量中重复嵌入整段脚本。
+  static String _wrap(String runtime) =>
+      ['(function() {\n', runtime, _body, '})();'].join();
+
+  static const _body = r'''
   var results = [];
   var seen = {};
 
@@ -320,6 +327,5 @@ class GenericAdapter extends SchoolAdapter {
 
     return { name: name, weeks: weeks, teacher: teacher, location: location };
   }
-})();
 ''';
 }

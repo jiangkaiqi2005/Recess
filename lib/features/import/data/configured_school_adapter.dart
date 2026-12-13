@@ -69,15 +69,14 @@ class ConfiguredSchoolAdapter extends SchoolAdapter {
   ///
   /// 接口调用与页面同源并沿用 WebView 登录态；接口不可用时自动回退到
   /// 通用 DOM 抽取器。
-  String get _zhengfangExtractor =>
+  static final _zhengfangExtractor =
       r'''
 (function() {
-''' + schoolExtractionRuntimeJs + r'''
+''' + schoolApiRuntimeJs + r'''
   var results = [];
   var seen = {};
 
   function add(item) {
-    if (!item || typeof item !== 'object') { results.push(null); return; }
     var name = String(item.kcmc || item.courseName || '').trim();
     var day = schoolInteger(item.xqj || item.dayOfWeek || item.weekDay);
     var sections = schoolParseSections(item.jcs || item.jc || item.sections || '');
@@ -108,24 +107,15 @@ class ConfiguredSchoolAdapter extends SchoolAdapter {
       root + '/kbcx/xskbcx_cxXsgrkb.html?gnmkdm=N253508',
       root + '/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151'
     ];
-    for (var i = 0; i < endpoints.length && results.length === 0; i++) {
-      try {
-        var xhr = new XMLHttpRequest();
-        xhr.open('POST', endpoints[i], false);
-        xhr.setRequestHeader('Content-Type',
-          'application/x-www-form-urlencoded; charset=UTF-8');
-        xhr.send('xnm=' + encodeURIComponent(year) + '&xqm=' + encodeURIComponent(term));
-        if (xhr.status !== 200) continue;
-        var payload = JSON.parse(xhr.responseText);
-        var list = payload.kbList || payload.items || payload.rows || [];
-        for (var j = 0; j < list.length; j++) add(list[j]);
-      } catch (_) {}
-    }
+    var body = 'xnm=' + encodeURIComponent(year) + '&xqm=' + encodeURIComponent(term);
+    schoolQueryCourses(endpoints, [body], results, function(data) {
+      return data.kbList || data.items || data.rows || [];
+    }, add, true);
   } catch (_) {}
 
   if (results.length > 0) return JSON.stringify(results);
   return ''' +
-      GenericAdapter.commonExtractJs +
+      GenericAdapter.fallbackJs +
       r''';
 })()
 ''';
