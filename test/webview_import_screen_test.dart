@@ -65,7 +65,7 @@ void main() {
     expect(urlText.style?.fontWeight, FontWeight.w500);
     expect(customDescription.style?.color, expectedColor);
     expect(
-      find.text('登录和浏览保持竖屏；点击抓取时会短暂切换横屏，保证七天课表列位置稳定。'),
+      find.text('登录和浏览保持竖屏。抓取时会自动调整课表宽度，部分学校会短暂切换横屏。'),
       findsOneWidget,
     );
     expect(find.text('高校（43/43）'), findsOneWidget);

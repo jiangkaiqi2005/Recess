@@ -29,6 +29,29 @@ class CquAdapter extends SchoolAdapter {
         currentUrl.contains('/workspace/curriculum');
   }
 
+  // 窄屏下表头会收缩，课程区却保留最小列宽。用页面实际布局宽度判断，
+  // 避免把包含横向溢出内容的 window.innerWidth 当作表头宽度。
+  @override
+  String get prepareViewportJs => r'''
+(function() {
+  var root = document.documentElement;
+  var width = 1024;
+  if (root.clientWidth >= width) return true;
+  // 动态修改宽度时浏览器可能保留原来的缩放比例，只露出前几列。
+  var visible = window.visualViewport;
+  var deviceWidth = visible ? visible.width * visible.scale : root.clientWidth;
+  var viewport = document.querySelector('meta[name="viewport"]');
+  if (!viewport) {
+    viewport = document.createElement('meta');
+    viewport.name = 'viewport';
+    document.head.appendChild(viewport);
+  }
+  viewport.content = 'width=' + width + ', initial-scale=' + (deviceWidth / width) +
+      ', user-scalable=yes';
+  return root.clientWidth >= width;
+})()
+''';
+
   @override
   String get extractJs => r'''
 (function() {

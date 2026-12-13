@@ -42,6 +42,9 @@ abstract class SchoolAdapter {
   /// 判断当前 URL 是否已到达课表页（用于自动检测登录成功）。
   bool isSchedulePage(String currentUrl);
 
+  /// 抓取前尝试在竖屏中展开课表。脚本返回 true 表示布局已足够宽，无需横屏。
+  String? get prepareViewportJs => null;
+
   /// 注入课表页的 JavaScript，返回 JSON 字符串。
   ///
   /// 返回格式：
