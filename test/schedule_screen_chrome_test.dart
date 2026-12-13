@@ -154,6 +154,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('普通翻周停稳只保留一页，翻回时恢复各周的纵向位置', (tester) async {
+    await pumpSchedule(tester);
+    await tester.binding.setSurfaceSize(const Size(360, 500));
+    await tester.pumpAndSettle();
+    final weeks = find.byType(WeekView, skipOffstage: false);
+    final vertical = find.byKey(const Key('week-view-vertical-scroll'));
+    final scrollable = find.descendant(
+      of: vertical,
+      matching: find.byType(Scrollable),
+    );
+    double offset() => tester.state<ScrollableState>(scrollable).position.pixels;
+
+    expect(weeks, findsOneWidget);
+    await tester.drag(vertical, const Offset(0, -120));
+    await tester.pumpAndSettle();
+    final original = offset();
+    expect(original, greaterThan(0));
+
+    await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(weeks, findsOneWidget);
+    expect(tester.widget<WeekView>(weeks).selectedWeek, 4);
+    expect(offset(), 0);
+
+    await tester.fling(find.byType(PageView), const Offset(300, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(weeks, findsOneWidget);
+    expect(tester.widget<WeekView>(weeks).selectedWeek, 3);
+    expect(offset(), closeTo(original, 0.001));
+  });
+
+  testWidgets('开启辅助导航后仍可将焦点移到相邻周', (tester) async {
+    await pumpSchedule(tester);
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpAndSettle();
+
+    final pageView = tester.widget<PageView>(find.byType(PageView));
+    expect(pageView.allowImplicitScrolling, isTrue);
+    final weeks = tester.widgetList<WeekView>(
+      find.byType(WeekView, skipOffstage: false),
+    );
+    expect(weeks.map((w) => w.selectedWeek), [2, 3, 4]);
+  });
+
   testWidgets('横向轻拖回弹保留周视图元素和纵向滚动位置', (tester) async {
     await pumpSchedule(tester);
     await tester.binding.setSurfaceSize(const Size(360, 500));
@@ -190,15 +236,14 @@ void main() {
         .scaffoldBackgroundColor;
     final pageView = tester.widget<PageView>(find.byType(PageView));
     final currentWeek = find.byKey(const ValueKey(3));
-    final currentPage = find.ancestor(
+    final page = find.ancestor(
       of: currentWeek,
-      matching: find.byType(Stack),
+      matching: find.byType(CustomPaint),
     ).first;
-    final mask = find.descendant(
-      of: currentPage,
-      matching: find.byType(ColoredBox),
-    );
-    expect(mask, findsNothing);
+    final painter = tester.widget<CustomPaint>(page).foregroundPainter!;
+    final size = tester.getSize(page);
+    void paintMask(Canvas canvas) => painter.paint(canvas, size);
+    expect(paintMask, paintsNothing);
 
     await tester.drag(find.byType(PageView), const Offset(-120, 0));
     await tester.pump(const Duration(milliseconds: 16));
@@ -217,14 +262,15 @@ void main() {
     for (final t in tester.widgetList<Transform>(transforms)) {
       expect(t.transform.isIdentity(), isTrue);
     }
-    final color = tester.widget<ColoredBox>(mask).color;
-    expect(color.withValues(alpha: 1), background.withValues(alpha: 1));
-    expect(color.a, closeTo(distance * 0.08, 0.000001));
-    final ignorePointer = find.ancestor(
-      of: mask,
-      matching: find.byType(IgnorePointer),
+    expect(tester.widget<CustomPaint>(page).foregroundPainter, same(painter));
+    expect(
+      paintMask,
+      paints..rect(
+        rect: Offset.zero & size,
+        color: background.withValues(alpha: distance * 0.08),
+      ),
     );
-    expect(tester.widget<IgnorePointer>(ignorePointer.first).ignoring, isTrue);
+    expect(painter.hitTest(size.center(Offset.zero)), isNot(isTrue));
     expect(find.byType(WeekView), findsWidgets);
     expect(
       find.ancestor(of: find.byType(WeekView), matching: find.byType(Opacity)),
@@ -232,13 +278,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(currentWeek, findsOneWidget);
-    expect(mask, findsNothing);
+    expect(paintMask, paintsNothing);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('首屏异步定位和外部查看周变化都同步到对应页', (tester) async {
     await pumpSchedule(tester);
     final pageView = tester.widget<PageView>(find.byType(PageView));
+    expect(pageView.controller!.initialPage, 2);
     expect(pageView.controller!.page, 2);
     final container = ProviderScope.containerOf(
       tester.element(find.byType(ScheduleScreen)),

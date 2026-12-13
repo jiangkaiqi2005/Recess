@@ -178,7 +178,7 @@ dart run flutter_native_splash:create
 | 本地数据 | drift / SQLite，数据库在后台 isolate 打开 |
 | 路由 | go_router |
 | 教务导入 | webview_flutter、学校适配器与 JavaScript 提取脚本 |
-| 系统集成 | flutter_local_notifications、home_widget、share_plus |
+| 系统集成 | flutter_local_notifications、Android App Widget（Kotlin）、share_plus |
 | 应用更新 | GitHub Releases / 自有镜像、HTTP 流式下载、SHA-256、Android 系统安装器 |
 
 ```text

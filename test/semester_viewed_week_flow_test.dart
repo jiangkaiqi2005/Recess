@@ -27,10 +27,7 @@ void main() {
       overrides: [
         appDatabaseProvider.overrideWithValue(database),
         selectedWeekProvider.overrideWith(
-          (ref) => SelectedWeekNotifier(
-            ref.watch(semesterRepositoryProvider),
-            now: () => today,
-          ),
+          (ref) => SelectedWeekNotifier(ref, now: () => today),
         ),
       ],
     );

@@ -1,7 +1,7 @@
 # Android 桌面小组件整合指南
 
-Flutter 侧的 `lib/features/widget/` 会预先算出本学期剩余的全部课次，写入
-`home_widget` 的数据通道，并触发 Android App Widget 刷新。
+Flutter 侧的 `lib/features/widget/` 预先算出本学期剩余的课次和逐日教学周，
+通过 `io.github.jiangkaiqi2005.recess/widget` 通道的 `sync` 方法一次提交给 Android。
 
 原生小组件代码保存在 `native_templates/android/`。由于生成的 `android/`
 目录不提交到仓库，首次克隆后需要按下面步骤恢复并接入模板。
@@ -23,7 +23,6 @@ flutter pub get
 | `native_templates/android/settings.gradle` | `android/settings.gradle` |
 | `native_templates/android/gradle/wrapper/gradle-wrapper.properties` | `android/gradle/wrapper/gradle-wrapper.properties` |
 | `native_templates/android/app/build.gradle.kts` | `android/app/build.gradle.kts` |
-| `native_templates/android/app/proguard-rules.pro` | `android/app/proguard-rules.pro`（旧 Room/WorkManager 的 keep 规则） |
 | `native_templates/android/app/src/main/AndroidManifest.xml` | `android/app/src/main/AndroidManifest.xml` |
 | `native_templates/android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt` | `android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetProvider.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetProvider.kt` |
@@ -61,7 +60,6 @@ flutter pub get
 cp native_templates/android/settings.gradle android/settings.gradle
 cp native_templates/android/gradle/wrapper/gradle-wrapper.properties android/gradle/wrapper/gradle-wrapper.properties
 cp native_templates/android/app/build.gradle.kts android/app/build.gradle.kts
-cp native_templates/android/app/proguard-rules.pro android/app/proguard-rules.pro
 mkdir -p android/app/src/test
 cp -R native_templates/android/app/src/main/. android/app/src/main/
 cp -R native_templates/android/app/src/test/. android/app/src/test/
@@ -85,8 +83,8 @@ Gradle 模板包含 API 24 最低版本、通知等依赖所需的 desugaring �
 RemoteViewsService（`BIND_REMOTEVIEWS` 权限，`exported="false"`）与应用内更新所需的
 FileProvider/安装权限；`AndroidManifest.receiver.xml` 仅作为 Receiver 片段参考。
 
-Android 上 `home_widget` 将数据写入 `HomeWidgetPreferences`（`home_widget 0.6.0`
-的 `HomeWidgetPlugin.PREFERENCES`；升级插件时需核对）；
+Android 在串行后台队列中一次写入课次、教学周和加载标记，沿用旧版的
+`HomeWidgetPreferences`，升级后无需重新导入。
 `CourseWidgetProvider` 与 `CourseWidgetService` 通过 `WidgetData` 读取其中的
 `occurrences`（从今天到学期结束的课次列表）、`semester_days`（逐日教学周映射）
 与 `widget_loaded`（是否成功写入过数据）。周次、钟点都由 Dart 侧算好，原生端的
@@ -104,8 +102,8 @@ Android 上 `home_widget` 将数据写入 `HomeWidgetPreferences`（`home_widget
 `WidgetRefreshScheduler`，用不精确闹钟在该时刻触发一次显式广播，回到
 `onReceive`，按五个 Provider 的 `ComponentName` 查询实例，用各自布局重新渲染。
 所有尺寸使用同一个发给 `CourseWidgetProvider` 的 PendingIntent，仍只有一条闹钟链；
-即使桌面只剩新尺寸，闹钟也会刷新它们。Flutter 写入数据后也逐一通知五个 Provider，
-某个尺寸通知失败不会阻止其他尺寸。
+即使桌面只剩新尺寸，闹钟也会刷新它们。写入课表和闹钟到点共用 `refreshAll`，
+只为桌面已有的小组件计算一次显示内容。单个尺寸更新失败时，其余尺寸仍会刷新。
 
 五种尺寸的列表、下一节课和两种空状态完全相同，不分栏。旧的 2×2 仍叫「今日课程」，
 新增项分别叫「今日课程 3×2」「今日课程 2×3」「今日课程 4×2」「今日课程 4×4」。

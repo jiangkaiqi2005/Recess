@@ -1,6 +1,6 @@
 package io.github.jiangkaiqi2005.recess
 
-// Android 桌面小组件（App Widget）。读取 home_widget 共享的
+// Android 桌面小组件（App Widget）。读取应用共享的
 // SharedPreferences 中由 Flutter 侧写入的课次数据，按当前本地时间挑选
 // 今天还没结束的课次；今天没有剩余课次时改为显示一条带日期胶囊的
 // 下一节课，两种空状态分别提示加载课表与学期结束。每次渲染后用不精确
@@ -32,7 +32,6 @@ open class CourseWidgetProvider : AppWidgetProvider() {
     protected open val ratioHeight = 1
 
     companion object {
-        // 闹钟统一发给原有 Receiver，再按各自布局刷新所有尺寸。
         private fun providers() = listOf(
             CourseWidgetProvider(),
             CourseWidget3x2Provider(),
@@ -40,23 +39,19 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             CourseWidget4x2Provider(),
             CourseWidget4x4Provider()
         )
-    }
 
-    /**
-     * 不精确闹钟到点后用显式广播回到这里，对全部小组件重走 [onUpdate]；
-     * 渲染结束后会重新计算并安排下一次闹钟，形成自维持链。
-     * 不注册开机广播：重启后系统照常发出 APPWIDGET_UPDATE，onUpdate 重新挂上闹钟。
-     */
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == WidgetRefreshScheduler.ACTION_REFRESH) {
+        /** App 写入与闹钟到点共用同一条刷新路径。仅在桌面有实例时解析一次。 */
+        internal fun refreshAll(context: Context): Boolean {
             val appWidgetManager = AppWidgetManager.getInstance(context)
             var sharedSelection: WidgetSelection? = null
+            var success = true
             for (provider in providers()) {
-                val appWidgetIds = appWidgetManager.getAppWidgetIds(
-                    ComponentName(context, provider.javaClass)
-                )
-                if (appWidgetIds.isNotEmpty()) {
-                    val selection = sharedSelection ?: loadSelection(context).also {
+                try {
+                    val appWidgetIds = appWidgetManager.getAppWidgetIds(
+                        ComponentName(context, provider.javaClass)
+                    )
+                    if (appWidgetIds.isEmpty()) continue
+                    val selection = sharedSelection ?: provider.loadSelection(context).also {
                         sharedSelection = it
                     }
                     provider.updateWidgetsWithSelection(
@@ -65,9 +60,19 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                         appWidgetIds,
                         selection
                     )
+                } catch (_: RuntimeException) {
+                    // 单个尺寸刷新失败时继续更新其余尺寸，并允许下次同步重试。
+                    success = false
                 }
             }
             sharedSelection?.let { WidgetRefreshScheduler.schedule(context, it.nextRefresh) }
+            return success
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == WidgetRefreshScheduler.ACTION_REFRESH) {
+            refreshAll(context)
             return
         }
         super.onReceive(context, intent)

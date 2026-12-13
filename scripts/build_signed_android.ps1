@@ -52,6 +52,8 @@ try {
     $mainActivityPath = Join-Path $projectRoot 'android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess'
     New-Item -ItemType Directory -Force -Path $mainActivityPath | Out-Null
     Copy-Item -LiteralPath native_templates/android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt -Destination $mainActivityPath -Force
+    $widgetPath = 'android/app/src/main/java/io/github/jiangkaiqi2005/recess'
+    Copy-Item -LiteralPath "native_templates/$widgetPath/WidgetData.kt", "native_templates/$widgetPath/CourseWidgetProvider.kt" -Destination $widgetPath -Force
     Copy-Item -LiteralPath native_templates/android/app/src/main/AndroidManifest.xml -Destination android/app/src/main/AndroidManifest.xml -Force
     Copy-Item -LiteralPath native_templates/android/app/src/main/res/xml/filepaths.xml -Destination android/app/src/main/res/xml/filepaths.xml -Force
     Copy-Item -LiteralPath native_templates/android/app/src/main/res/xml/network_security_config.xml -Destination android/app/src/main/res/xml/network_security_config.xml -Force
