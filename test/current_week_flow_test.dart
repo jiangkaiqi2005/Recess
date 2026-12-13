@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -18,8 +17,10 @@ import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/semester/presentation/semester_screen.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
 
+import 'support/widget_sync.dart';
+
 void main() {
-  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  TestWidgetsFlutterBinding.ensureInitialized();
   late db.AppDatabase database;
   late ProviderContainer container;
   late GoRouter router;
@@ -31,8 +32,6 @@ void main() {
     now.day,
   ).subtract(Duration(days: now.weekday - 1));
   const dayLabels = ['一', '二', '三', '四', '五', '六', '日'];
-  const channel = MethodChannel('home_widget');
-  const updates = MethodChannel('home_widget/updates');
 
   Semester semester({
     int? currentWeek = 12,
@@ -58,20 +57,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    widgetData = {};
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
-      if (call.method == 'saveWidgetData') {
-        final args = call.arguments as Map;
-        widgetData[args['id'] as String] = args['data'];
-      }
-      return true;
-    });
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      updates,
-      (call) async => null,
-    );
+    widgetData = captureWidgetSync();
     database = db.AppDatabase(NativeDatabase.memory());
     container = ProviderContainer(
       overrides: [appDatabaseProvider.overrideWithValue(database)],
@@ -94,8 +80,6 @@ void main() {
     router.dispose();
     container.dispose();
     await database.close();
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
-    binding.defaultBinaryMessenger.setMockMethodCallHandler(updates, null);
   });
 
   Future<void> mount(WidgetTester tester) async {
@@ -232,7 +216,7 @@ void main() {
     );
     expect(widgetData.containsKey('widget_title'), isFalse);
     expect(widgetData.containsKey('courses'), isFalse);
-    expect(widgetData['widget_loaded'], isTrue);
+    expect(widgetData.keys, unorderedEquals(['occurrences', 'semester_days']));
     expect(widgetWeekOn(now), 8);
     expect(widgetOccurrenceOn(now)!['name'], '第8周课程');
     expect(tester.takeException(), isNull);
@@ -477,7 +461,7 @@ void main() {
     await tester.runAsync(
       () => container.read(widgetServiceProvider).updateWidget(),
     );
-    expect(widgetData['widget_loaded'], isTrue);
+    expect(widgetData.keys, unorderedEquals(['occurrences', 'semester_days']));
     expect(widgetDays(), isEmpty);
     expect(widgetOccurrences(), isEmpty);
     expect(tester.takeException(), isNull);

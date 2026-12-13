@@ -1,14 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:home_widget/home_widget.dart';
 
 import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/models/course.dart';
+import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/utils/week_calculator.dart';
-import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/course/domain/course_clock.dart';
+import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 /// Android 桌面小组件的 Dart 桥接层。
@@ -23,19 +24,10 @@ import 'package:recess/features/settings/application/section_times_provider.dart
 /// - `widget_loaded`：是否曾成功写入过数据，供原生区分「从未加载」与
 ///   「已加载但没有课次」。
 ///
-/// 旧键 `widget_title` / `courses` 不再写入。原生侧模板见仓库
+/// 两份 JSON 在原生侧与加载标记一起提交。原生侧模板见仓库
 /// `native_templates/`，整合步骤见 `WIDGET_SETUP.md`。
 class WidgetService {
-  static const _androidWidgetNames = [
-    'CourseWidgetProvider',
-    'CourseWidget3x2Provider',
-    'CourseWidget2x3Provider',
-    'CourseWidget4x2Provider',
-    'CourseWidget4x4Provider',
-  ];
-  static const _keyOccurrences = 'occurrences';
-  static const _keySemesterDays = 'semester_days';
-  static const _keyLoaded = 'widget_loaded';
+  static const _channel = MethodChannel('io.github.jiangkaiqi2005.recess/widget');
 
   final Ref _ref;
 
@@ -45,9 +37,8 @@ class WidgetService {
   /// 防抖定时器：课表数据变更时会连发多次流事件，合并为一次刷新。
   Timer? _debounce;
 
-  /// 最近一次完整成功同步给原生侧的数据快照，用于跳过无变化的回到前台重刷。
-  String? _lastOccurrencesJson;
-  String? _lastDaysJson;
+  /// 只引用课表已有的不可变快照，避免常驻两份整学期 JSON。
+  (DateTime, Semester, List<Course>, Map<int, SectionTime>)? _lastSync;
 
   WidgetService(this._ref, {DateTime Function()? now})
     : _now = now ?? DateTime.now;
@@ -74,15 +65,20 @@ class WidgetService {
   /// 失败时不抛出（小组件是加分项，不应影响主流程）。
   Future<void> updateWidget() async {
     try {
-      final semesterRepo = _ref.read(semesterRepositoryProvider);
-      final semester = await semesterRepo.getActiveSemester();
+      final semester = await _ref.read(activeSemesterProvider.future);
       if (semester == null) return;
 
-      final courseRepo = _ref.read(courseRepositoryProvider);
-      final all = await courseRepo.getCourses(semester.id);
+      final all = await _ref.read(scheduleCoursesProvider.future);
+      // 等待课程流时可能已切换学期。新学期的数据到达后会再次触发同步。
+      if (!identical(semester, _ref.read(activeSemesterProvider).asData?.value)) {
+        return;
+      }
       final sectionTimes = _ref.read(sectionTimesProvider);
       final now = _now();
       final today = DateTime(now.year, now.month, now.day);
+      final inputs = (today, semester, all, sectionTimes);
+      if (_lastSync == inputs) return;
+
       final normalized = normalizeSemesterWeeks(semester);
       final semesterEnd = lastSemesterDay(normalized);
 
@@ -172,31 +168,13 @@ class WidgetService {
       }
       occurrences.sort(_compareOccurrences);
 
-      final occurrencesJson = jsonEncode([
-        for (final occurrence in occurrences) occurrence.toJson(),
-      ]);
-      final daysJson = jsonEncode(days);
-      if (occurrencesJson == _lastOccurrencesJson &&
-          daysJson == _lastDaysJson) {
-        return;
-      }
-
-      await HomeWidget.saveWidgetData(_keyOccurrences, occurrencesJson);
-      await HomeWidget.saveWidgetData(_keySemesterDays, daysJson);
-      await HomeWidget.saveWidgetData(_keyLoaded, true);
-      var allWidgetsUpdated = true;
-      for (final name in _androidWidgetNames) {
-        try {
-          await HomeWidget.updateWidget(androidName: name);
-        } catch (_) {
-          // 一个尺寸刷新失败时，继续通知其余尺寸，且不记为完整同步以便下次重试。
-          allWidgetsUpdated = false;
-        }
-      }
-      if (allWidgetsUpdated) {
-        _lastOccurrencesJson = occurrencesJson;
-        _lastDaysJson = daysJson;
-      }
+      // 由编码器逐条调用 toJson，避免同时保留所有课次的中间 Map。
+      _lastSync = null;
+      final synced = await _channel.invokeMethod<bool>('sync', {
+        'occurrences': jsonEncode(occurrences),
+        'semester_days': jsonEncode(days),
+      });
+      if (synced == true) _lastSync = inputs;
     } catch (_) {
       // 忽略：小组件刷新失败不影响主 App。
     }

@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,6 +23,8 @@ import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
 import 'package:recess/features/course/application/course_form_provider.dart';
+
+import 'support/widget_sync.dart';
 
 void main() {
   late db.AppDatabase database;
@@ -81,27 +82,7 @@ void main() {
 
   for (final app in [null, 'recess']) {
     test('${app ?? '普通JSON'}明确空开始端导入后不回退或生成臆造提醒', () async {
-      final binding = TestWidgetsFlutterBinding.ensureInitialized();
-      final saved = <String, Object?>{};
-      const channel = MethodChannel('home_widget');
-      const updates = MethodChannel('home_widget/updates');
-      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-        call,
-      ) async {
-        if (call.method == 'saveWidgetData') {
-          final args = call.arguments as Map;
-          saved[args['id'] as String] = args['data'];
-        }
-        return true;
-      });
-      binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        updates,
-        (_) async => null,
-      );
-      addTearDown(() {
-        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
-        binding.defaultBinaryMessenger.setMockMethodCallHandler(updates, null);
-      });
+      final saved = captureWidgetSync();
       final semester = Semester(
         id: 's',
         name: '测试学期',
@@ -176,34 +157,7 @@ void main() {
     testWidgets('$order修改学校作息，第6–9节详情、今日、提醒和小组件一致', (tester) async {
       await tester.binding.setSurfaceSize(const Size(480, 1000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
-      final saved = <String, Object?>{};
-      const channel = MethodChannel('home_widget');
-      const updates = MethodChannel('home_widget/updates');
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        updates,
-        (_) async => null,
-      );
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          updates,
-          null,
-        ),
-      );
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-        call,
-      ) async {
-        if (call.method == 'saveWidgetData') {
-          final args = call.arguments as Map;
-          saved[args['id'] as String] = args['data'];
-        }
-        return true;
-      });
-      addTearDown(
-        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          channel,
-          null,
-        ),
-      );
+      final saved = captureWidgetSync();
       final sections = container.read(sectionTimesProvider.notifier);
       Future<void> setSchoolTimes() async {
         await sections.setSectionStart(6, '14:25');

@@ -28,7 +28,9 @@ class ScheduleScreen extends ConsumerStatefulWidget {
 
 class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   /// 周次分页控制器（页索引 = 周次 - 1）。
-  late PageController _pageController;
+  PageController? _controller;
+  PageController get _pageController => _controller ??=
+      PageController(initialPage: ref.read(selectedWeekProvider) - 1);
   bool _pageSyncScheduled = false;
   int? _lastTotalWeeks;
 
@@ -37,21 +39,19 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
   void _openWebViewImport() => context.push('/import/webview');
 
   @override
-  void initState() {
-    super.initState();
-    _pageController =
-        PageController(initialPage: ref.read(selectedWeekProvider) - 1);
-  }
-
-  @override
   void dispose() {
-    _pageController.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final semester = ref.watch(activeSemesterProvider).valueOrNull;
+    final active = ref.watch(activeSemesterProvider);
+    // 首次定位后再创建分页器，避免短暂显示第 1 周再重建目标周。
+    if (_controller == null && active.isLoading) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    final semester = active.valueOrNull;
     final totalWeeks = semester?.totalWeeks ?? 18;
     final now = (widget.now ?? DateTime.now)();
     // 开学前或学期已结束时没有可翻到的「本周」，不显示后缀与「回到本周」。
@@ -216,7 +216,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
       body: PageView.builder(
         controller: _pageController,
         itemCount: totalWeeks,
-        allowImplicitScrolling: true,
+        // 普通翻页只构建可见周。辅助导航需要相邻页来接收跨页焦点。
+        allowImplicitScrolling: MediaQuery.accessibleNavigationOf(context),
         physics: const _SchedulePagePhysics(
           parent: BouncingScrollPhysics(),
         ),
@@ -230,46 +231,17 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
         },
         itemBuilder: (context, index) {
           final week = index + 1;
-          // 仅用背景色遮罩淡化页面：既避免 Opacity 开离屏图层，也避免 Transform.scale
-          // 随手势连续改变缩放矩阵导致 Impeller 每帧重建中文字形图集（CreateGlyphAtlas）
-          // 造成 GPU 掉帧与 Native/Graphics 内存上涨；AnimatedBuilder 只包遮罩层，
-          // 滑动帧完全不触发 WeekView 重建。
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              RepaintBoundary(
-                child: WeekView(
-                  key: ValueKey(week),
-                  selectedWeek: week,
-                  onImport: _openImport,
-                  onWebViewImport: _openWebViewImport,
-                ),
+          return CustomPaint(
+            foregroundPainter: _WeekFade(_pageController, index, scaffoldBg),
+            child: RepaintBoundary(
+              key: PageStorageKey((semester?.id, week)),
+              child: WeekView(
+                key: ValueKey(week),
+                selectedWeek: week,
+                onImport: _openImport,
+                onWebViewImport: _openWebViewImport,
               ),
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: AnimatedBuilder(
-                    animation: _pageController,
-                    builder: (context, _) {
-                      var currentPage = index.toDouble();
-                      if (_pageController.hasClients &&
-                          _pageController.position.hasContentDimensions) {
-                        currentPage = _pageController.page ?? currentPage;
-                      }
-                      final distance = (currentPage - index)
-                          .abs()
-                          .clamp(0.0, 1.0)
-                          .toDouble();
-                      if (distance == 0) return const SizedBox.shrink();
-                      return ColoredBox(
-                        color: scaffoldBg.withValues(
-                          alpha: distance * 0.08,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ],
+            ),
           );
         },
       ),
@@ -596,6 +568,33 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
       },
     );
   }
+}
+
+/// 翻页只重绘遮罩，不重建组件，也不缩放中文课程表触发 Impeller 重建字形图集。
+class _WeekFade extends CustomPainter {
+  final PageController controller;
+  final int index;
+  final Color background;
+
+  _WeekFade(this.controller, this.index, this.background)
+      : super(repaint: controller);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (!controller.hasClients || !controller.position.hasContentDimensions) {
+      return;
+    }
+    final distance = ((controller.page ?? index.toDouble()) - index).abs();
+    if (distance == 0) return;
+    final color = background.withValues(alpha: distance.clamp(0.0, 1.0) * 0.08);
+    canvas.drawRect(Offset.zero & size, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_WeekFade oldDelegate) =>
+      controller != oldDelegate.controller ||
+      index != oldDelegate.index ||
+      background != oldDelegate.background;
 }
 
 /// 更轻、更快收敛的分页弹簧，并在 Android 上保留自然的边界回弹。

@@ -323,6 +323,18 @@ class _DayHeaderRow extends StatelessWidget {
     final hasDates = dates.isNotEmpty;
     // 跨月周与 WakeUp 一致只显示周一所在月，窄时间轴放不下 "7-8月"。
     final monthLabel = hasDates ? '${dates.first.month}月' : null;
+    final dayStyle = theme.textTheme.labelMedium?.copyWith(
+      fontWeight: FontWeight.normal,
+      color: theme.hintColor,
+    );
+    final dateStyle = theme.textTheme.labelSmall?.copyWith(
+      fontWeight: FontWeight.normal,
+      color: theme.hintColor,
+    );
+    TextStyle? highlight(TextStyle? style) => style?.copyWith(
+          fontWeight: FontWeight.bold,
+          color: theme.colorScheme.primary,
+        );
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -353,25 +365,13 @@ class _DayHeaderRow extends StatelessWidget {
                   children: [
                     Text(
                       '周${AppConstants.weekdayLabels[i]}',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight:
-                            isToday ? FontWeight.bold : FontWeight.normal,
-                        color: isToday
-                            ? theme.colorScheme.primary
-                            : theme.hintColor,
-                      ),
+                      style: isToday ? highlight(dayStyle) : dayStyle,
                     ),
                     if (date != null) ...[
                       const SizedBox(height: 1),
                       Text(
                         '${date.day}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          fontWeight:
-                              isToday ? FontWeight.bold : FontWeight.normal,
-                          color: isToday
-                              ? theme.colorScheme.primary
-                              : theme.hintColor,
-                        ),
+                        style: isToday ? highlight(dateStyle) : dateStyle,
                       ),
                     ],
                   ],
@@ -400,6 +400,10 @@ class _TimeAxis extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final sectionStyle = theme.textTheme.titleSmall?.copyWith(
+      fontWeight: FontWeight.w700,
+      height: 1.1,
+    );
     // 36 宽的时间轴放不下 11sp 的 "08:00"，起止时间是全页唯一降到 10sp 的文字。
     final timeStyle = theme.textTheme.labelSmall?.copyWith(
       fontSize: 10,
@@ -427,10 +431,7 @@ class _TimeAxis extends StatelessWidget {
                   key: ValueKey('section-axis-$section'),
                   semanticsLabel: '第$section节',
                   softWrap: false,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    height: 1.1,
-                  ),
+                  style: sectionStyle,
                 ),
                 if (startTime.isNotEmpty)
                   Text(startTime, softWrap: false, style: timeStyle),

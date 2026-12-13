@@ -1,7 +1,7 @@
 name: recess
 description: A pure, minimal college course schedule app for Android.
 publish_to: 'none'
-version: 1.4.3+30
+version: 1.4.4+31
 
 environment:
   sdk: '>=3.7.0 <4.0.0'
@@ -17,7 +17,6 @@ dependencies:
   path_provider: ^2.1.0
   file_picker: ^8.0.0
   uuid: ^4.4.0
-  home_widget: ^0.6.0
   intl: ^0.20.2
   material_ui: ^1.11.1
   # Flutter 的自适应组件在 Android 构建中也会引用这套图标字体；不代表启用 iOS 平台。

@@ -2,7 +2,7 @@ package io.github.jiangkaiqi2005.recess
 
 // 桌面小组件里「今天剩余课次」列表的数据源。
 //
-// 每次系统要求刷新数据时重新读取 home_widget 写入的 SharedPreferences，
+// 每次系统要求刷新数据时重新读取课表写入的 SharedPreferences，
 // 并用纯 Kotlin 的 WidgetSelector 挑出今天还没结束的课次，保证挑选逻辑
 // 与 Provider 只有一份。列表条目的深浅色由系统 uiMode 与 Dart 写入的
 // color / color_dark 决定，不在原生端做色板映射。
