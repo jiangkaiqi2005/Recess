@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -201,7 +202,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          '登录和浏览保持竖屏；点击抓取时会短暂切换横屏，保证七天课表列位置稳定。',
+                          '登录和浏览保持竖屏。抓取时会自动调整课表宽度，部分学校会短暂切换横屏。',
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
@@ -507,11 +508,25 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
       NavigationDelegate(
         onPageStarted: (_) =>
             ref.read(webviewImportProvider.notifier).setLoading(true),
+        onUrlChange: (change) {
+          // 站内切换课表可能只更新地址，不触发 onPageFinished。先对齐浏览中的七列。
+          final js = adapter.prepareViewportJs;
+          final url = change.url;
+          if (js == null ||
+              url == null ||
+              _controller != controller ||
+              !adapter.isSchedulePage(url)) {
+            return;
+          }
+          final state = ref.read(webviewImportProvider);
+          if (!state.loading &&
+              !state.extracting &&
+              state.phase == WebviewPhase.login) {
+            unawaited(_prepareViewport(controller, js));
+          }
+        },
         onPageFinished: (url) {
           ref.read(webviewImportProvider.notifier).setLoading(false);
-          // 不注入 width=device-width 的 viewport：教务系统课表需要桌面宽度渲染，
-          // 强制 device-width 会把表格挤成一团。浏览器默认以 ~980px 桌面宽度渲染
-          // 并缩放适配屏幕，用户可双指缩放查看细节。
           // 检测是否已到达课表页
           if (adapter.isSchedulePage(url)) {
             _tryExtract();
@@ -591,12 +606,33 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
     return false;
   }
 
+  Future<bool> _prepareViewport(WebViewController controller, String js) async {
+    try {
+      final platform = controller.platform;
+      if (platform is AndroidWebViewController) {
+        // Android 默认按控件宽度布局，需先允许网页指定视口宽度。
+        await platform.setUseWideViewPort(true);
+      }
+      if (_controller != controller) return false;
+      return await controller.runJavaScriptReturningResult(js) == true;
+    } on PlatformException {
+      return false; // 交由原有横屏流程处理。
+    }
+  }
+
   Future<void> _tryExtract() async {
-    if (_adapter == null || _controller == null) return;
+    final adapter = _adapter;
+    final controller = _controller;
+    if (adapter == null || controller == null) return;
     if (ref.read(webviewImportProvider).extracting) {
       return; // 防止 onPageFinished 与手动点击并发
     }
-    final outcome = await _extraction.run();
+    final viewportJs = adapter.prepareViewportJs;
+    final outcome = await _extraction.run(
+      prepareViewport: viewportJs == null
+          ? null
+          : () => _prepareViewport(controller, viewportJs),
+    );
     if (!mounted) return;
     switch (outcome) {
       case WebviewExtractPreview(:final preview):

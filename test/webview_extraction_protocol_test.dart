@@ -103,6 +103,64 @@ String _nav() => '{"__nav":true}';
 String _pending() => '{"__pending":true}';
 
 void main() {
+  test('网页已按宽视口排版时保持竖屏，展开折叠课程后重新检查布局', () async {
+    final h = _Harness(responses: [
+      _pending(),
+      jsonEncode([_course('实验课')]),
+    ]);
+    final beforeExtract = <int>[];
+
+    final outcome = await h.protocol.run(prepareViewport: () async {
+      beforeExtract.add(h.js.calls.length);
+      return true;
+    });
+
+    expect(outcome, isA<WebviewExtractPreview>());
+    expect(beforeExtract, [0, 1]);
+    expect(h.enterCalls, 0);
+    expect(h.layoutChecks, 0);
+    expect(h.notices, isEmpty);
+    expect(h.extracting.last, isFalse);
+  });
+
+  test('网页宽视口未生效时回退到横屏抓取', () async {
+    final h = _Harness(responses: [jsonEncode([_course('操作系统')])]);
+
+    final outcome = await h.protocol.run(prepareViewport: () async => false);
+
+    expect(outcome, isA<WebviewExtractPreview>());
+    expect(h.enterCalls, 1);
+    expect(h.layoutChecks, 1);
+    expect(h.leaveCalls, 1);
+  });
+
+  test('宽视口和横屏都未生效时不抓取错位课表', () async {
+    final h = _Harness(responses: const [], layoutChanged: false);
+
+    final outcome = await h.protocol.run(prepareViewport: () async => false);
+
+    expect(outcome, isA<WebviewExtractSilent>());
+    expect(h.js.calls, isEmpty);
+    expect(h.notices.single, contains('横屏'));
+    expect(h.leaveCalls, 1);
+    expect(h.extracting, [true, false]);
+  });
+
+  test('调整网页宽度时离开页面不会再触发横屏或抓取', () async {
+    final h = _Harness(responses: const []);
+
+    final outcome = await h.protocol.run(prepareViewport: () async {
+      h.mounted = false;
+      return false;
+    });
+
+    expect(outcome, isA<WebviewExtractSilent>());
+    expect(h.enterCalls, 0);
+    expect(h.js.calls, isEmpty);
+    expect(h.notices, isEmpty);
+    expect(h.extracting, [true, false]);
+  });
+
   test('抓取成功后返回预览，退出横屏并复位抓取状态', () async {
     final h = _Harness(responses: [
       jsonEncode([_course('高等数学')]),

@@ -30,6 +30,48 @@ void main() {
   });
 
   group('CquAdapter extractJs', () {
+    test('竖屏下先对齐七列表头和课程区，预览不漏课也不错列', () async {
+      const setup = r'''
+        // 表头随视口伸缩，七列课程有最小列宽。溢出时 innerWidth 也会偏大。
+        const names = ['一', '二', '三', '四', '五', '六', '日'];
+        const elements = [];
+        installDocument(elements);
+        window.innerWidth = 1100;
+        window.visualViewport = {width: 780, scale: 0.5};
+        document.documentElement = { clientWidth: 390 };
+        function layout(width) {
+          document.documentElement.clientWidth = width;
+          elements.length = 0;
+          const column = (width - 38) / 7;
+          const card = Math.max(107, column);
+          names.forEach((name, i) => {
+            elements.push(new FakeElement('周' + name, 38 + column * i, column));
+            elements.push(new FakeElement(
+              '本科 - 课程' + name + '[992499-001]\n[1-8周] [1-2节] D1210',
+              38 + card * i, card));
+          });
+        }
+        layout(390);
+        const viewport = {
+          set content(value) {
+            const width = Number(value.match(/width=(\d+)/)[1]);
+            const scale = Number(value.match(/initial-scale=([\d.]+)/)[1]);
+            if (width * scale !== 390) throw Error('七列未缩放至屏幕内');
+            layout(width);
+          }
+        };
+        document.querySelector = () => viewport;
+      ''';
+      final courses = await _runExtractor('''
+        $setup
+        if (!(${CquAdapter().prepareViewportJs})) throw Error('视口宽度不足');
+      ''');
+
+      final (imported, skipped) = parseWebviewCourses(courses);
+      expect(skipped, 0);
+      expect(imported.map((c) => c.dayOfWeek), [1, 2, 3, 4, 5, 6, 7]);
+    });
+
     test('明确周次范围内筛选单双而不补到20周', () async {
       final courses = await _runExtractor(r'''
         const card = new FakeElement(

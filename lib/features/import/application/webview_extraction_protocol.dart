@@ -83,15 +83,21 @@ class WebviewExtractionProtocol {
   /// 运行代数：重试等待期间若页面加载触发新的一轮抓取，旧链据此自我中止。
   int _generation = 0;
 
-  Future<WebviewExtractOutcome> run() async {
+  Future<WebviewExtractOutcome> run({
+    Future<bool> Function()? prepareViewport,
+  }) async {
     if (!isReady()) return const WebviewExtractSilent();
     final generation = ++_generation;
     onExtracting(true);
     try {
-      final early = await _prepareCapture();
-      if (early != null) return early;
-
       while (true) {
+        // 导航或展开折叠课程可能重建网页，每轮都要先确认布局。
+        if (!await _prepareCapture(prepareViewport)) {
+          _navRetries = 0;
+          await leaveCaptureMode();
+          onExtracting(false);
+          return const WebviewExtractSilent();
+        }
         // 等待 SPA 动态渲染完成
         await wait(initialRenderWait);
         if (!isMounted()) {
@@ -126,9 +132,6 @@ class WebviewExtractionProtocol {
             return const WebviewExtractSilent();
           }
           onExtracting(true);
-          // 与旧实现的重试递归一致：每次重试都重新确认横屏布局。
-          final retryEarly = await _prepareCapture();
-          if (retryEarly != null) return retryEarly;
           continue;
         }
         _navRetries = 0;
@@ -167,30 +170,25 @@ class WebviewExtractionProtocol {
     }
   }
 
-  /// 进入抓取所需的横屏环境；返回非 null 表示应直接结束。
-  Future<WebviewExtractOutcome?> _prepareCapture() async {
-    // 登录和浏览阶段保持正常竖屏，只在坐标敏感的抓取瞬间临时横屏。
-    final landscapeReady = await enterCaptureMode();
-    if (!isMounted()) {
-      await leaveCaptureMode();
-      onExtracting(false);
-      return const WebviewExtractSilent();
+  Future<bool> _prepareCapture(Future<bool> Function()? prepareViewport) async {
+    if (prepareViewport != null) {
+      final wide = await prepareViewport();
+      if (!isMounted()) return false;
+      if (wide) return true;
     }
-    if (!landscapeReady) {
+
+    final requested = await enterCaptureMode();
+    if (!isMounted()) return false;
+    if (!requested) {
       onNotice('无法自动切换横屏，请手动将手机旋转为横屏后再抓取');
     } else {
-      // 等待 Android 完成 Activity 与 WebView 尺寸变更，避免读取旧的竖屏坐标。
       final layoutChanged = await waitForLandscapeLayout();
-      if (!isMounted()) {
-        await leaveCaptureMode();
-        onExtracting(false);
-        return const WebviewExtractSilent();
-      }
-      if (!layoutChanged) {
-        onNotice('屏幕尚未切换为横屏，请手动旋转手机后再抓取');
-      }
+      if (!isMounted()) return false;
+      if (layoutChanged) return true;
+      onNotice('屏幕尚未切换为横屏，请手动旋转手机后再抓取');
     }
-    return null;
+    // 依赖宽视口定位星期的课表不能用错位的窄屏坐标继续生成预览。
+    return prepareViewport == null;
   }
 }
 

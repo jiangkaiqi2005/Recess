@@ -38,7 +38,7 @@ void main() {
     expect(find.text('打开个人课表'), findsOneWidget);
     expect(find.text('抓取、核对并导入'), findsOneWidget);
     expect(
-      find.text('只有执行抓取时会短暂横屏，登录、浏览和课程预览均保持竖屏'),
+        find.text('抓取时会自动调整课表宽度，部分学校会短暂横屏。登录、浏览和预览均保持竖屏'),
       findsOneWidget,
     );
 
