@@ -6,7 +6,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:recess/core/theme/app_theme.dart';
+import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/theme_mode_provider.dart';
 import 'package:recess/main.dart';
 
 void main() {
@@ -24,5 +28,59 @@ void main() {
     expect(find.byType(MaterialApp), findsOneWidget);
 
     ErrorWidget.builder = originalBuilder;
+  });
+
+  testWidgets('启动配色跟随系统，切换后保留应用标识色并恢复手动选择', (tester) async {
+    final originalBuilder = ErrorWidget.builder;
+    final platform = tester.platformDispatcher;
+    addTearDown(platform.clearPlatformBrightnessTestValue);
+    SharedPreferences.setMockInitialValues({});
+    platform.platformBrightnessTestValue = Brightness.light;
+    try {
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          activeSemesterProvider.overrideWith((ref) async => null),
+          scheduleCoursesProvider.overrideWith((ref) => Stream.value(const [])),
+          scheduleFullWeekCoursesProvider.overrideWith(
+            (ref) => Stream.value(const []),
+          ),
+        ],
+        child: const RecessApp(),
+      ));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(RecessApp)),
+        listen: false,
+      );
+
+      Future<void> checkTheme(Brightness expected) async {
+        await tester.pumpAndSettle();
+        expect(tester.widget<WidgetsApp>(find.byType(WidgetsApp)).color,
+            AppColors.primaryLight);
+        final screen = tester.element(find.byType(Scaffold).first);
+        final theme = Theme.of(screen);
+        expect(theme.brightness, expected);
+        expect(theme.colorScheme.primary, expected == Brightness.dark
+            ? AppColors.primaryDark
+            : AppColors.primaryLight);
+      }
+
+      await checkTheme(Brightness.light);
+      platform.platformBrightnessTestValue = Brightness.dark;
+      await checkTheme(Brightness.dark);
+      final modes = container.read(themeModeProvider.notifier);
+      await modes.setThemeMode(ThemeMode.light);
+      await checkTheme(Brightness.light);
+      platform.platformBrightnessTestValue = Brightness.light;
+      await modes.setThemeMode(ThemeMode.dark);
+      await checkTheme(Brightness.dark);
+      container.invalidate(themeModeProvider);
+      await checkTheme(Brightness.dark);
+      await container
+          .read(themeModeProvider.notifier)
+          .setThemeMode(ThemeMode.system);
+      await checkTheme(Brightness.light);
+    } finally {
+      ErrorWidget.builder = originalBuilder;
+    }
   });
 }

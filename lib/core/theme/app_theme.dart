@@ -40,8 +40,6 @@ class AppTheme {
     final scheme = ColorScheme.fromSeed(
       seedColor: primary,
       brightness: brightness,
-      surface: surface,
-    ).copyWith(
       primary: primary,
       onPrimary: isDark ? const Color(0xFF082656) : Colors.white,
       primaryContainer:
