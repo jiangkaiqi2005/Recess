@@ -159,8 +159,8 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId, selection, launchIntent)
         }
-        // 仅今日列表可见时才通知 RemoteViewsService 刷新，避免无课/下一节态下重复解析整学期 JSON。
-        if (selection.mode == WidgetDisplayMode.TODAY) {
+        // Android 12 起列表已随标题一起提交，再通知刷新可能把旧卡片写回桌面。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && selection.mode == WidgetDisplayMode.TODAY) {
             appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list)
         }
     }
@@ -175,22 +175,25 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, layoutId)
         applyCardSize(views, appWidgetManager.getAppWidgetOptions(appWidgetId))
         views.setTextViewText(R.id.widget_title, selection.title)
-        views.setRemoteAdapter(
-            appWidgetId,
-            R.id.widget_list,
-            Intent(context, CourseWidgetService::class.java)
-        )
-        // 条目本身只带 fill-in Intent，点击模板负责拉起 App 的课表页。
-        // 模板是不可变 PendingIntent，系统会忽略 fill-in Intent 的附加数据，
-        // 但条目点击依然会执行模板；这一票不需要深链，所以不改用 FLAG_MUTABLE。
-        views.setPendingIntentTemplate(R.id.widget_list, launchIntent)
         // 根布局、兜底条目与空状态点击都拉起 App 的课表页。
         views.setOnClickPendingIntent(android.R.id.background, launchIntent)
         views.setOnClickPendingIntent(R.id.widget_item_root, launchIntent)
         views.setOnClickPendingIntent(R.id.widget_empty, launchIntent)
 
         val activeView = when (selection.mode) {
-            WidgetDisplayMode.TODAY -> R.id.widget_list
+            WidgetDisplayMode.TODAY -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
+                    selection.occurrences.forEachIndexed { index, occurrence ->
+                        items.addItem(index.toLong(), widgetListItem(context, occurrence, index))
+                    }
+                    views.setRemoteAdapter(R.id.widget_list, items.build())
+                } else {
+                    views.setRemoteAdapter(R.id.widget_list, Intent(context, CourseWidgetService::class.java))
+                }
+                views.setPendingIntentTemplate(R.id.widget_list, launchIntent)
+                R.id.widget_list
+            }
             WidgetDisplayMode.NEXT -> {
                 views.setTextViewText(R.id.widget_capsule, selection.capsule.orEmpty())
                 views.bindOccurrence(context, selection.occurrences.first())

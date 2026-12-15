@@ -16,9 +16,8 @@ import android.content.Intent
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import java.time.LocalDateTime
-import kotlin.math.roundToInt
 
-/** 供小组件 ListView 使用的 RemoteViewsService。 */
+/** Android 11 及以下的列表数据源。 */
 class CourseWidgetService : RemoteViewsService() {
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
         CourseWidgetFactory(applicationContext)
@@ -52,22 +51,9 @@ private class CourseWidgetFactory(private val context: Context) :
     override fun getCount(): Int = occurrences.size
 
     override fun getViewAt(position: Int): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.course_widget_item)
-        val occurrence = occurrences.getOrNull(position) ?: return views
-
-        // 间隔属于条目本身，点击它也能执行列表模板；首条不留间隔。
-        // 每次显式设置，避免复用条目时把第二条的内边距带到首条。
-        val topPadding = if (position > 0) {
-            (8 * context.resources.displayMetrics.density).roundToInt()
-        } else {
-            0
-        }
-        views.setViewPadding(R.id.widget_item_root, 0, topPadding, 0, 0)
-        views.bindOccurrence(context, occurrence)
-        // ListView 条目必须设置 fill-in Intent 才会响应 Provider 的点击模板；
-        // 模板直接拉起 App、不读取条目位置，因此这里放空 Intent，不携带死数据。
-        views.setOnClickFillInIntent(R.id.widget_item_root, Intent())
-        return views
+        val occurrence = occurrences.getOrNull(position)
+            ?: return RemoteViews(context.packageName, R.layout.course_widget_item)
+        return widgetListItem(context, occurrence, position)
     }
 
     override fun getLoadingView(): RemoteViews? = null

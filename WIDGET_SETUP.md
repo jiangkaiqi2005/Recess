@@ -91,8 +91,10 @@ Android 在串行后台队列中一次写入课次、教学周和加载标记，
 `WidgetSelector` 只按当前本地时间挑选：今天还有剩余课次时显示列表；今天没有
 剩余课次时显示一条下一节课，并用主题色胶囊标注「明天 · 周五」「周六」
 「下周一」或「11月3日」；`widget_loaded` 为 false 时提示加载课表，已加载但
-剩余时间没有课次时提示学期结束。`CourseWidgetService` 把今天的课次填充到
-小组件里的 `ListView`，`CourseWidgetProvider` 直接渲染不能滚动的兜底条目；
+剩余时间没有课次时提示学期结束。Android 12 及以上用 `RemoteCollectionItems` 把
+当天列表、日期标题和各区域的可见性一次提交给桌面。Android 11 及以下继续由
+`CourseWidgetService` 填充列表，仅在这些系统上调用 `notifyAppWidgetViewDataChanged`。
+所有版本均由 `CourseWidgetProvider` 直接渲染不能滚动的兜底条目。
 条目颜色取自 Dart 写入的 `color` / `color_dark`（`WidgetRender` 与
 `WidgetText` 负责两处共用的课次内容和时间行格式），表面色、文字色与胶囊色见
 `values/colors.xml` 与 `values-night/colors.xml`。
@@ -159,6 +161,11 @@ flutter run
 卡片居中和比例、深浅色、今日列表、下一节课、两种空状态与点击行为；
 5 列桌面允许占格变化，但卡片仍应按比例居中。检查同时放多个尺寸以及只留新尺寸时，
 修改课程、跨上下课、零点和重启都能恢复刷新。真机验收需记录机型、系统和桌面列数。
+
+跨天回归要在同一张卡片上检查。周一晚上应显示「明天 · 周二」，周二早上应切到
+「周二」和当天课程列表，隐藏「明天」标签。第一节课结束后应只剩后续课程。
+再打开课表、返回桌面，确认不会重新显示周一。在小米 14（HyperOS 4、Android 17）
+上，旧版整卡更新后又通知列表刷新，曾导致桌面把周一的内容重新显示出来。
 
 复制模板后还可以运行挑选类的 JVM 单测（CI 不生成 `android/`，因此不覆盖这部分）：
 
