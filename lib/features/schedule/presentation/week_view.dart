@@ -28,7 +28,6 @@ const double _bottomGap = 24.0;
 
 const _cardBorderRadius = BorderRadius.all(Radius.circular(6));
 const _cardPadding = EdgeInsets.fromLTRB(5, 5, 4, 4);
-const double _cardVerticalPadding = 9.0;
 final Color _cardLocationColor = Colors.white.withValues(alpha: 0.9);
 
 /// 周视图课程表：左侧节次时间轴 + 右侧 7 天列，课程卡片按节次定位。
@@ -111,27 +110,10 @@ class WeekView extends ConsumerWidget {
                       );
                     }
 
-                    final sectionCount = math.max(
-                      maxTimedSection,
-                      courseIndex.maxCourseEndSection,
-                    );
+                    final sectionCount =
+                        courseIndex.visibleSectionCount(maxTimedSection);
                     final totalHeight = sectionCount * sectionHeight;
-
-                    // 整页共享文字样式与行高，避免 20-35 张卡片逐一查询 Theme/MediaQuery 与嵌套 LayoutBuilder。
-                    final theme = Theme.of(context);
-                    final brightness = theme.brightness;
-                    final cardNameStyle = theme.textTheme.labelMedium!.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                      height: 1.25,
-                    );
-                    final cardLocationStyle = theme.textTheme.labelSmall?.copyWith(
-                      color: _cardLocationColor,
-                      fontWeight: FontWeight.w500,
-                    );
-                    final cardLineHeight =
-                        textScaler.scale(cardNameStyle.fontSize!) *
-                            cardNameStyle.height!;
+                    final cardStyle = CourseCardStyle.of(context);
 
                     void handleTapCourse(Course course) =>
                         showCourseDetailSheet(context, course, sectionTimes);
@@ -166,10 +148,7 @@ class WeekView extends ConsumerWidget {
                                         sectionHeight: sectionHeight,
                                         courses: byDay[i],
                                         totalHeight: totalHeight,
-                                        brightness: brightness,
-                                        cardNameStyle: cardNameStyle,
-                                        cardLocationStyle: cardLocationStyle,
-                                        cardLineHeight: cardLineHeight,
+                                        cardStyle: cardStyle,
                                         onTapCourse: handleTapCourse,
                                         onLongPressCourse: handleLongPressCourse,
                                       ),
@@ -452,10 +431,7 @@ class _DayColumn extends StatelessWidget {
   final List<Course> courses;
   final double sectionHeight;
   final double totalHeight;
-  final Brightness brightness;
-  final TextStyle cardNameStyle;
-  final TextStyle? cardLocationStyle;
-  final double cardLineHeight;
+  final CourseCardStyle cardStyle;
   final void Function(Course) onTapCourse;
   final void Function(Course) onLongPressCourse;
 
@@ -463,10 +439,7 @@ class _DayColumn extends StatelessWidget {
     required this.courses,
     required this.sectionHeight,
     required this.totalHeight,
-    required this.brightness,
-    required this.cardNameStyle,
-    required this.cardLocationStyle,
-    required this.cardLineHeight,
+    required this.cardStyle,
     required this.onTapCourse,
     required this.onLongPressCourse,
   });
@@ -501,36 +474,57 @@ class _DayColumn extends StatelessWidget {
         height: totalHeight,
         child: Stack(
           children: [
-            for (final c in courses)
-              () {
-                final top = (c.startSection - 1) * sectionHeight + _cardInset;
-                final height =
-                    (c.endSection - c.startSection + 1) * sectionHeight -
-                        _cardInset * 2;
-                return Positioned(
-                  key: ValueKey(c.id),
-                  top: top,
-                  left: _cardInset,
-                  right: _cardInset,
-                  height: height,
-                  child: CourseCard(
-                    key: ValueKey(c.id),
-                    course: c,
-                    cardHeight: height,
-                    brightness: brightness,
-                    nameStyle: cardNameStyle,
-                    locationStyle: cardLocationStyle,
-                    lineHeight: cardLineHeight,
-                    handleGestures: false,
-                    onTap: () => onTapCourse(c),
-                    onLongPress: () => onLongPressCourse(c),
-                  ),
-                );
-              }(),
+            for (final course in courses) _positionedCard(course),
           ],
         ),
       ),
     );
+  }
+
+  Widget _positionedCard(Course course) {
+    final height = (course.endSection - course.startSection + 1) * sectionHeight
+        - _cardInset * 2;
+    return Positioned(
+      key: ValueKey(course.id),
+      top: (course.startSection - 1) * sectionHeight + _cardInset,
+      left: _cardInset,
+      right: _cardInset,
+      height: height,
+      child: CourseCard(
+        key: ValueKey(course.id),
+        course: course,
+        cardHeight: height,
+        style: cardStyle,
+        onTap: () => onTapCourse(course),
+        onLongPress: () => onLongPressCourse(course),
+      ),
+    );
+  }
+}
+
+/// 同一周页只解析一次主题和系统字号，所有课程卡片共享。
+class CourseCardStyle {
+  final Brightness brightness;
+  final TextStyle name;
+  final TextStyle? location;
+  final double lineHeight;
+
+  const CourseCardStyle._(this.brightness, this.name, this.location, this.lineHeight);
+
+  factory CourseCardStyle.of(BuildContext context) {
+    final theme = Theme.of(context);
+    final name = theme.textTheme.labelMedium!.copyWith(
+      color: Colors.white,
+      fontWeight: FontWeight.w600,
+      height: 1.25,
+    );
+    final location = theme.textTheme.labelSmall?.copyWith(
+      color: _cardLocationColor,
+      fontWeight: FontWeight.w500,
+    );
+    final height =
+        MediaQuery.textScalerOf(context).scale(name.fontSize!) * name.height!;
+    return CourseCardStyle._(theme.brightness, name, location, height);
   }
 }
 
@@ -541,107 +535,53 @@ class CourseCard extends StatelessWidget {
   final Course course;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
-  final double? cardHeight;
-  final Brightness? brightness;
-  final TextStyle? nameStyle;
-  final TextStyle? locationStyle;
-  final double? lineHeight;
-  final bool handleGestures;
+  final double cardHeight;
+  final CourseCardStyle style;
 
   const CourseCard({
     super.key,
     required this.course,
     required this.onTap,
     required this.onLongPress,
-    this.cardHeight,
-    this.brightness,
-    this.nameStyle,
-    this.locationStyle,
-    this.lineHeight,
-    this.handleGestures = true,
+    required this.cardHeight,
+    required this.style,
   });
 
   @override
   Widget build(BuildContext context) {
-    final resolvedBrightness = brightness ?? Theme.of(context).brightness;
-    final background = courseCardColor(
-      Color(course.colorValue),
-      resolvedBrightness,
-    );
     final location = course.location?.trim() ?? '';
-
-    Widget buildText(double availableHeight) {
-      final theme = nameStyle == null ? Theme.of(context) : null;
-      final resolvedNameStyle = nameStyle ??
-          theme!.textTheme.labelMedium!.copyWith(
-            color: Colors.white,
-            fontWeight: FontWeight.w600,
-            height: 1.25,
-          );
-      final resolvedLocationStyle = locationStyle ??
-          theme?.textTheme.labelSmall?.copyWith(
-            color: _cardLocationColor,
-            fontWeight: FontWeight.w500,
-          );
-      // 按卡片可用高度能容纳的行数截断，字号跟随系统缩放。
-      final resolvedLineHeight = lineHeight ??
-          MediaQuery.textScalerOf(context).scale(resolvedNameStyle.fontSize!) *
-              resolvedNameStyle.height!;
-      final maxLines =
-          math.max(1, (availableHeight / resolvedLineHeight).floor());
-      return Text.rich(
-        TextSpan(
-          children: [
-            TextSpan(text: course.name),
-            if (location.isNotEmpty)
-              TextSpan(
-                text: '\n@$location',
-                style: resolvedLocationStyle,
-              ),
-          ],
-        ),
-        key: const Key('course-card-text'),
-        style: resolvedNameStyle,
-        maxLines: maxLines,
-        overflow: TextOverflow.clip,
-      );
-    }
-
-    final height = cardHeight;
-    final content = height != null
-        ? buildText(math.max(0.0, height - _cardVerticalPadding))
-        : LayoutBuilder(
-            builder: (context, constraints) => buildText(constraints.maxHeight),
-          );
-
-    Widget surface = DecoratedBox(
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: _cardBorderRadius,
-      ),
-      child: Padding(
-        padding: _cardPadding,
-        child: content,
-      ),
-    );
-    if (handleGestures) {
-      surface = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: surface,
-      );
-    }
-
+    final height = cardHeight - _cardPadding.vertical;
+    // 指针事件由列统一命中。读屏操作仍然逐张卡片触发。
     return Semantics(
       container: true,
       button: true,
       excludeSemantics: true,
       label: _semanticLabel,
       hint: '点击查看详情，长按编辑',
-      onTap: handleGestures ? null : onTap,
-      onLongPress: handleGestures ? null : onLongPress,
-      child: surface,
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: courseCardColor(Color(course.colorValue), style.brightness),
+          borderRadius: _cardBorderRadius,
+        ),
+        child: Padding(
+          padding: _cardPadding,
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: course.name),
+                if (location.isNotEmpty)
+                  TextSpan(text: '\n@$location', style: style.location),
+              ],
+            ),
+            key: const Key('course-card-text'),
+            style: style.name,
+            maxLines: math.max(1, (height / style.lineHeight).floor()),
+            overflow: TextOverflow.clip,
+          ),
+        ),
+      ),
     );
   }
 

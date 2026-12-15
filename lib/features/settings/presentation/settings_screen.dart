@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/data/repositories/backup_repository.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
 import 'package:recess/features/notification/application/reminder_settings_provider.dart';
@@ -52,23 +53,19 @@ class SettingsScreen extends ConsumerWidget {
 
           // ── 学期 ──
           const _SectionHeader('学期'),
-          ListTile(
-            leading: const Icon(Icons.calendar_month_outlined),
-            title: const Text('学期管理'),
-            subtitle: const Text('创建、切换、编辑学期'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/semester'),
+          _setting(
+            Icons.calendar_month_outlined, '学期管理',
+            '创建、切换、编辑学期',
+            () => context.push('/semester'),
           ),
           const Divider(height: 1),
 
           // ── 节次时间 ──
           const _SectionHeader('节次时间'),
-          ListTile(
-            leading: const Icon(Icons.schedule_outlined),
-            title: const Text('自定义节次时间'),
-            subtitle: const Text('调整第一节时间，后续节次同步顺延'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _showSectionTimeEditor(context, ref),
+          _setting(
+            Icons.schedule_outlined, '自定义节次时间',
+            '调整第一节时间，后续节次同步顺延',
+            () => _showSectionTimeEditor(context),
           ),
           const Divider(height: 1),
 
@@ -79,26 +76,17 @@ class SettingsScreen extends ConsumerWidget {
             title: const Text('课前提醒'),
             subtitle: const Text('在每节课开始前几分钟提醒你'),
             value: reminder.enabled,
-            onChanged: (v) async {
-              if (!v) {
-                await ref
-                    .read(reminderSettingsProvider.notifier)
-                    .setEnabled(false);
-                return;
+            onChanged: (enabled) async {
+              if (enabled) {
+                final granted =
+                    await ref.read(notificationServiceProvider).requestPermission();
+                if (!context.mounted) return;
+                if (!granted) {
+                  showMessage(context, '需要通知权限才能开启课前提醒，请在系统设置中授权');
+                  return;
+                }
               }
-              final granted =
-                  await ref
-                      .read(notificationServiceProvider)
-                      .requestPermission();
-              if (!granted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('需要通知权限才能开启课前提醒，请在系统设置中授权')),
-                );
-                return;
-              }
-              await ref
-                  .read(reminderSettingsProvider.notifier)
-                  .setEnabled(true);
+              await ref.read(reminderSettingsProvider.notifier).setEnabled(enabled);
             },
           ),
           if (reminder.enabled)
@@ -110,21 +98,15 @@ class SettingsScreen extends ConsumerWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: SegmentedButton<int>(
-                      segments:
-                          reminderLeadOptions
-                              .map(
-                                (m) => ButtonSegment(
-                                  value: m,
-                                  label: Text('$m 分钟'),
-                                ),
-                              )
-                              .toList(),
+                      segments: [
+                        for (final m in reminderLeadOptions)
+                          ButtonSegment(value: m, label: Text('$m 分钟')),
+                      ],
                       selected: {reminder.leadMinutes},
                       showSelectedIcon: false,
-                      onSelectionChanged:
-                          (s) => ref
-                              .read(reminderSettingsProvider.notifier)
-                              .setLeadMinutes(s.first),
+                      onSelectionChanged: (s) => ref
+                          .read(reminderSettingsProvider.notifier)
+                          .setLeadMinutes(s.first),
                     ),
                   ),
                 ],
@@ -134,40 +116,30 @@ class SettingsScreen extends ConsumerWidget {
 
           // ── 数据 ──
           const _SectionHeader('数据'),
-          ListTile(
-            leading: const Icon(Icons.menu_book_outlined),
-            title: const Text('课程抓取使用说明'),
-            subtitle: const Text('查看从登录教务系统到导入课程的完整步骤'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/import/guide'),
+          _setting(
+            Icons.menu_book_outlined, '课程抓取使用说明',
+            '查看从登录教务系统到导入课程的完整步骤',
+            () => context.push('/import/guide'),
           ),
-          ListTile(
-            leading: const Icon(Icons.school_outlined),
-            title: const Text('从教务系统导入'),
-            subtitle: const Text('登录学校教务系统，一键抓取课表'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/import/webview'),
+          _setting(
+            Icons.school_outlined, '从教务系统导入',
+            '登录学校教务系统，一键抓取课表',
+            () => context.push('/import/webview'),
           ),
-          ListTile(
-            leading: const Icon(Icons.file_download_outlined),
-            title: const Text('导入课程'),
-            subtitle: const Text('从 .ics / .json 文件批量导入'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/import'),
+          _setting(
+            Icons.file_download_outlined, '导入课程',
+            '从 .ics / .json 文件批量导入',
+            () => context.push('/import'),
           ),
-          ListTile(
-            leading: const Icon(Icons.file_upload_outlined),
-            title: const Text('导出备份'),
-            subtitle: const Text('把全部学期和课程导出并分享保存'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _exportData(context, ref),
+          _setting(
+            Icons.file_upload_outlined, '导出备份',
+            '把全部学期和课程导出并分享保存',
+            () => _exportData(context, ref),
           ),
-          ListTile(
-            leading: const Icon(Icons.settings_backup_restore),
-            title: const Text('从备份恢复'),
-            subtitle: const Text('用导出的 JSON 文件替换当前全部数据'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _restoreData(context, ref),
+          _setting(
+            Icons.settings_backup_restore, '从备份恢复',
+            '用导出的 JSON 文件替换当前全部数据',
+            () => _restoreData(context, ref),
           ),
           const Divider(height: 1),
 
@@ -193,12 +165,10 @@ class SettingsScreen extends ConsumerWidget {
 
           // ── 关于 ──
           const _SectionHeader('关于'),
-          ListTile(
-            leading: const Icon(Icons.code),
-            title: const Text('GitHub 仓库'),
-            subtitle: const Text('欢迎 Star 与反馈 Issue，支持项目持续开发'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _openGithub(context),
+          _setting(
+            Icons.code, 'GitHub 仓库',
+            '欢迎 Star 与反馈 Issue，支持项目持续开发',
+            () => _openGithub(context),
           ),
           ListTile(
             leading: const Icon(Icons.info_outline),
@@ -210,6 +180,16 @@ class SettingsScreen extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _setting(IconData icon, String title, String subtitle, VoidCallback onTap) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
     );
   }
 
@@ -253,9 +233,7 @@ class SettingsScreen extends ConsumerWidget {
     }
 
     final result = ref.read(appUpdateControllerProvider);
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(result.message ?? '未发现可用更新')));
+    showMessage(context, result.message ?? '未发现可用更新');
   }
 
   /// 打开 GitHub 仓库页面（外部浏览器）。
@@ -265,20 +243,14 @@ class SettingsScreen extends ConsumerWidget {
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       } else if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('无法打开浏览器，请手动访问：$_githubUrl')),
-        );
+        showMessage(context, '无法打开浏览器，请手动访问：$_githubUrl');
       }
     } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('打开失败：$e')));
-      }
+      if (context.mounted) showMessage(context, '打开失败：$e');
     }
   }
 
-  void _showSectionTimeEditor(BuildContext context, WidgetRef ref) {
+  void _showSectionTimeEditor(BuildContext context) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -324,28 +296,15 @@ class SettingsScreen extends ConsumerWidget {
       return;
     }
 
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder:
-          (ctx) => AlertDialog(
-            title: const Text('恢复备份？'),
-            content: Text(
-              '将用备份中的 $previewSemesters 个学期替换当前全部学期和课程，'
-              '此操作不可撤销。确定继续吗？',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: const Text('恢复'),
-              ),
-            ],
-          ),
+    final confirm = await confirmAction(
+      context,
+      title: '恢复备份？',
+      message: '将用备份中的 $previewSemesters 个学期替换当前全部学期和课程，'
+          '此操作不可撤销。确定继续吗？',
+      confirmLabel: '恢复',
+      filled: true,
     );
-    if (confirm != true || !context.mounted) return;
+    if (!confirm || !context.mounted) return;
 
     try {
       final result2 = await ref.read(backupServiceProvider).restore(backup);

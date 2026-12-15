@@ -192,6 +192,24 @@ class BackupRepository {
   /// 导出供文件 adapter 直接写入的 UTF-8 内容。
   Future<List<int>> exportBytes() async => utf8.encode(await exportJson());
 
+  static Map<String, dynamic> _courseJson(SemesterCourse c) => {
+        'id': c.id,
+        'name': c.name,
+        'teacher': c.teacher,
+        'location': c.location,
+        if (c is Course) ...{
+          'dayOfWeek': c.dayOfWeek,
+          'startSection': c.startSection,
+          'endSection': c.endSection,
+          'startTime': c.startTime,
+          'endTime': c.endTime,
+          'useExplicitTimes': c.useExplicitTimes,
+        },
+        'weeks': c.weeks,
+        'colorValue': c.colorValue,
+        'notes': c.notes,
+      };
+
   /// 把全部学期、课程与课程平台导出为备份 JSON（格式与 [BackupFile] 对应）。
   Future<String> exportJson() async {
     final semesterRepo = SemesterRepository(_db);
@@ -219,34 +237,8 @@ class BackupRepository {
         'totalWeeks': semester.totalWeeks,
         'currentWeekOverride': semester.currentWeekOverride,
         'isActive': active?.id == semester.id,
-        'courses': courses
-            .map((c) => {
-                  'id': c.id,
-                  'name': c.name,
-                  'teacher': c.teacher,
-                  'location': c.location,
-                  'dayOfWeek': c.dayOfWeek,
-                  'startSection': c.startSection,
-                  'endSection': c.endSection,
-                  'startTime': c.startTime,
-                  'endTime': c.endTime,
-                  'useExplicitTimes': c.useExplicitTimes,
-                  'weeks': c.weeks,
-                  'colorValue': c.colorValue,
-                  'notes': c.notes,
-                })
-            .toList(),
-        'fullWeekCourses': fullWeekCourses
-            .map((c) => {
-                  'id': c.id,
-                  'name': c.name,
-                  'teacher': c.teacher,
-                  'location': c.location,
-                  'weeks': c.weeks,
-                  'colorValue': c.colorValue,
-                  'notes': c.notes,
-                })
-            .toList(),
+        'courses': courses.map(_courseJson).toList(),
+        'fullWeekCourses': fullWeekCourses.map(_courseJson).toList(),
         'platforms': {
           for (final entry in platforms.entries)
             entry.key: entry.value.map((p) => p.toJson()).toList(),
@@ -303,31 +295,15 @@ class BackupRepository {
             );
           }
         }
-      });
 
-      // 3. 恢复激活学期（若备份标记了，且仍存在）
-      if (backup.activeSemesterId != null) {
-        await _db.batch((batch) {
-          batch.update(
-            _db.semesters,
-            const db.SemestersCompanion(isActive: Value(false)),
-          );
-          batch.update(
-            _db.semesters,
-            const db.SemestersCompanion(isActive: Value(true)),
-            where: (s) => s.id.equals(backup.activeSemesterId!),
-          );
-        });
-      } else {
-        // 无激活标记：将第一个学期设为激活，避免零激活态。
-        await _db.batch((batch) {
-          batch.update(
-            _db.semesters,
-            const db.SemestersCompanion(isActive: Value(true)),
-            where: (s) => s.id.equals(backup.semesters.first.id),
-          );
-        });
-      }
+        // 3. 新写入的学期默认都未激活。最后设置当前学期，失败时整笔恢复回滚。
+        final activeId = backup.activeSemesterId ?? backup.semesters.first.id;
+        batch.update(
+          _db.semesters,
+          const db.SemestersCompanion(isActive: Value(true)),
+          where: (s) => s.id.equals(activeId),
+        );
+      });
     });
     return RestoreResult(
       semesterCount: backup.semesters.length,

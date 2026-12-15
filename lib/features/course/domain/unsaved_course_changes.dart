@@ -1,5 +1,6 @@
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/course_platform.dart';
+import 'package:recess/core/utils/lists_equal.dart';
 
 /// 判定课程编辑页当前草稿相对初始内容是否存在实际差异。
 ///
@@ -24,16 +25,8 @@ bool hasUnsavedCourseChanges({
     return true;
   }
   if (!_sameWeeks(draft.weeks, initial.weeks)) return true;
-  return !_samePlatforms(platforms, initialPlatforms);
+  return !listsEqual(platforms, initialPlatforms);
 }
 
 bool _sameWeeks(List<int> a, List<int> b) =>
     a.length == b.length && {...a}.containsAll(b);
-
-bool _samePlatforms(List<CoursePlatform> a, List<CoursePlatform> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
-}

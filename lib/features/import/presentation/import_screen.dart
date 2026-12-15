@@ -1,17 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/import_diagnostic.dart';
-import 'package:recess/data/providers/database_providers.dart';
+import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/features/import/application/import_provider.dart';
-import 'package:recess/features/import/domain/import_course.dart';
-import 'package:recess/features/semester/application/semester_providers.dart';
 import 'import_confirm_dialog.dart';
 import 'import_preview_list.dart';
 import 'import_target_semester.dart';
 
-/// 课程导入页（Phase 5）。
-/// 流程：选择文件 → 解析 → 预览勾选 → 确认导入。
+/// 文件导入流程：选择文件 → 解析 → 预览勾选 → 确认导入。
 class ImportScreen extends ConsumerWidget {
   const ImportScreen({super.key});
 
@@ -21,18 +17,16 @@ class ImportScreen extends ConsumerWidget {
       if (next.status == ImportStatus.preview &&
           next.errorMessage != null &&
           previous?.status == ImportStatus.importing) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(next.errorMessage!)),
-        );
+        showMessage(context, next.errorMessage!);
       }
     });
     final state = ref.watch(importProvider);
-    final theme = Theme.of(context);
+    final notifier = ref.read(importProvider.notifier);
+    final count = state.status == ImportStatus.preview ? state.selectedCount : null;
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) {
-          final notifier = ref.read(importProvider.notifier);
           Future.microtask(() {
             if (notifier.mounted) notifier.reset();
           });
@@ -46,32 +40,54 @@ class ImportScreen extends ConsumerWidget {
             onPressed: () => Navigator.of(context).pop(),
           ),
         ),
-        body: _buildBody(context, ref, state, theme),
-        floatingActionButton: _buildFab(context, ref, state),
+        body: _buildBody(context, state, notifier),
+        floatingActionButton: count != null
+            ? FloatingActionButton.extended(
+                onPressed: count > 0
+                    ? () => _confirmAndImport(context, ref, notifier)
+                    : null,
+                icon: const Icon(Icons.download_done),
+                label: Text('导入 $count 门'),
+              )
+            : null,
       ),
     );
   }
 
   Widget _buildBody(
     BuildContext context,
-    WidgetRef ref,
     ImportState state,
-    ThemeData theme,
+    ImportNotifier notifier,
   ) {
+    final theme = Theme.of(context);
     switch (state.status) {
       case ImportStatus.idle:
       case ImportStatus.picking:
+        final busy = state.status == ImportStatus.picking;
         return Column(
           children: [
-            if (state.status == ImportStatus.idle)
+            if (!busy)
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
                 child: ImportTargetSemester(),
               ),
             Expanded(
-              child: _IdleView(
-                busy: state.status == ImportStatus.picking,
-                onPick: () => ref.read(importProvider.notifier).pickAndParse(),
+              child: _statusView(
+                context,
+                icon: Icons.file_upload_outlined,
+                color: theme.colorScheme.primary,
+                title: '从文件导入课程',
+                description: '支持 .ics（日历导出）与 .json（课程模板）。',
+                action: FilledButton.icon(
+                  onPressed: busy ? null : notifier.pickAndParse,
+                  icon: busy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.folder_open),
+                  label: Text(busy ? '请选择文件…' : '选择文件'),
+                ),
               ),
             ),
           ],
@@ -82,35 +98,29 @@ class ImportScreen extends ConsumerWidget {
       case ImportStatus.preview:
         return _PreviewList(state: state);
       case ImportStatus.done:
-        return _DoneView(
-          mode: state.mode,
-          count: state.importedCount,
+        return _statusView(
+          context,
+          icon: Icons.check_circle_outline,
+          color: const Color(0xFF34B37E),
+          title: importSummary(state.mode, state.importedCount),
           diagnostics: state.diagnostics,
-          onDone: () => Navigator.of(context).pop(),
+          action: FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('完成'),
+          ),
         );
       case ImportStatus.error:
-        return _ErrorView(
-          message: state.errorMessage ?? '未知错误',
+        return _statusView(
+          context,
+          icon: Icons.error_outline,
+          color: theme.colorScheme.error,
+          title: '导入失败',
+          description: state.errorMessage ?? '未知错误',
           diagnostics: state.diagnostics,
-          onRetry: () => ref.read(importProvider.notifier).reset(),
+          failed: true,
+          action: FilledButton(onPressed: notifier.reset, child: const Text('返回')),
         );
     }
-  }
-
-  Widget? _buildFab(
-    BuildContext context,
-    WidgetRef ref,
-    ImportState state,
-  ) {
-    if (state.status != ImportStatus.preview) return null;
-    final notifier = ref.read(importProvider.notifier);
-    return FloatingActionButton.extended(
-      onPressed: state.selectedCount > 0
-          ? () => _confirmAndImport(context, ref, notifier)
-          : null,
-      icon: const Icon(Icons.download_done),
-      label: Text('导入 ${state.selectedCount} 门'),
-    );
   }
 
   /// 二次确认后再执行导入（替换/合并均需确认）。
@@ -120,34 +130,22 @@ class ImportScreen extends ConsumerWidget {
     ImportNotifier notifier,
   ) async {
     final submission = await notifier.prepareImport();
-    if (submission == null || submission.courses.isEmpty) return;
-    // 替换模式也会清掉整周课，确认框里一并计入。
-    final existing = (await ref.read(courseRepositoryProvider)
-            .getCourses(submission.semesterId))
-        .length +
-        (await ref.read(fullWeekCourseRepositoryProvider)
-            .getAll(submission.semesterId))
-        .length;
-    if (!context.mounted) return;
-    final ok = await showImportConfirmDialog(
-      context,
-      mode: submission.mode,
-      importCount: submission.courses.length,
-      existingCount: existing,
-    );
-    if (ok) await notifier.confirmImport(submission);
+    if (submission == null || !context.mounted) return;
+    if (await confirmImportSubmission(context, ref, submission)) {
+      await notifier.confirmImport(submission);
+    }
   }
-}
 
-/// 空闲/选择文件视图。
-class _IdleView extends StatelessWidget {
-  final bool busy;
-  final VoidCallback onPick;
-
-  const _IdleView({required this.busy, required this.onPick});
-
-  @override
-  Widget build(BuildContext context) {
+  Widget _statusView(
+    BuildContext context, {
+    required IconData icon,
+    required Color color,
+    required String title,
+    required Widget action,
+    String? description,
+    List<ImportDiagnostic> diagnostics = const [],
+    bool failed = false,
+  }) {
     final theme = Theme.of(context);
     return Center(
       child: Padding(
@@ -155,29 +153,30 @@ class _IdleView extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.file_upload_outlined,
-                size: 72, color: theme.colorScheme.primary),
+            Icon(icon, size: 72, color: color),
             const SizedBox(height: 24),
-            Text('从文件导入课程', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 8),
-            Text(
-              '支持 .ics（日历导出）与 .json（课程模板）。',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-              textAlign: TextAlign.center,
-            ),
+            Text(title, style: theme.textTheme.titleLarge,
+                textAlign: description == null ? TextAlign.center : null),
+            if (description != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                description,
+                style: failed
+                    ? theme.textTheme.bodyMedium
+                    : theme.textTheme.bodyMedium
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                textAlign: TextAlign.center,
+              ),
+            ],
+            if (diagnostics.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              ImportDiagnosticsCard(
+                diagnostics: diagnostics,
+                initiallyExpanded: failed,
+              ),
+            ],
             const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: busy ? null : onPick,
-              icon: busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.folder_open),
-              label: Text(busy ? '请选择文件…' : '选择文件'),
-            ),
+            action,
           ],
         ),
       ),
@@ -195,15 +194,6 @@ class _PreviewList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final notifier = ref.read(importProvider.notifier);
-    // 合并模式需要与现有课表比对冲突；替换模式会清空现有课表，无意义。
-    final existingCourses =
-        state.mode == ImportMode.merge
-            ? ref.watch(scheduleCoursesProvider).valueOrNull ?? const <Course>[]
-            : const <Course>[];
-
-    // 内部 pairwise 冲突 +（合并模式下）与现有课表的冲突。
-    final conflicts = conflictNames(state.courses, existingCourses);
-
     return Column(
       children: [
         Padding(
@@ -230,113 +220,15 @@ class _PreviewList extends ConsumerWidget {
         ),
         if (state.diagnostics.isNotEmpty)
           ImportDiagnosticsCard(diagnostics: state.diagnostics),
-        if (conflicts.isNotEmpty)
-          ImportConflictBanner(
-            names: conflicts,
-            reason: state.mode == ImportMode.merge
-                ? '与现有课程或彼此同时段重叠'
-                : '所选课程彼此同时段重叠',
-          ),
-        const Divider(height: 1),
         Expanded(
           child: ImportPreviewList(
             courses: state.courses,
-            conflictedNames: conflicts,
-            onToggle: (i) => notifier.toggleSelected(i),
+            mode: state.mode,
+            divider: true,
+            onToggle: notifier.toggleSelected,
           ),
         ),
       ],
-    );
-  }
-}
-
-class _DoneView extends StatelessWidget {
-  final ImportMode mode;
-  final int count;
-  final List<ImportDiagnostic> diagnostics;
-  final VoidCallback onDone;
-
-  const _DoneView({
-    required this.mode,
-    required this.count,
-    required this.diagnostics,
-    required this.onDone,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.check_circle_outline,
-                size: 72, color: Color(0xFF34B37E)),
-            const SizedBox(height: 24),
-            Text(
-              mode == ImportMode.merge
-                  ? '已在现有课表中追加 $count 门课程'
-                  : '已用 $count 门课程替换当前课表',
-              style: theme.textTheme.titleLarge,
-              textAlign: TextAlign.center,
-            ),
-            if (diagnostics.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              ImportDiagnosticsCard(diagnostics: diagnostics),
-            ],
-            const SizedBox(height: 24),
-            FilledButton(onPressed: onDone, child: const Text('完成')),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ErrorView extends StatelessWidget {
-  final String message;
-  final List<ImportDiagnostic> diagnostics;
-  final VoidCallback onRetry;
-
-  const _ErrorView({
-    required this.message,
-    required this.diagnostics,
-    required this.onRetry,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 72, color: theme.colorScheme.error),
-            const SizedBox(height: 24),
-            Text('导入失败', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              style: theme.textTheme.bodyMedium,
-              textAlign: TextAlign.center,
-            ),
-            if (diagnostics.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              // 零有效课程：直接展开具体原因，便于判断改文件还是换文件。
-              ImportDiagnosticsCard(
-                diagnostics: diagnostics,
-                initiallyExpanded: true,
-              ),
-            ],
-            const SizedBox(height: 24),
-            FilledButton(onPressed: onRetry, child: const Text('返回')),
-          ],
-        ),
-      ),
     );
   }
 }

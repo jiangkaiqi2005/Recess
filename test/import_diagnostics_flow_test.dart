@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/memory_file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:recess/core/models/course.dart';
@@ -23,11 +23,11 @@ void main() {
 
   late db.AppDatabase database;
   late ProviderContainer container;
-  late _ImportPicker picker;
+  late MemoryFilePicker picker;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    picker = _ImportPicker();
+    picker = MemoryFilePicker();
     FilePicker.platform = picker;
     database = db.AppDatabase(NativeDatabase.memory());
     container = ProviderContainer(
@@ -324,35 +324,4 @@ END:VCALENDAR''';
       expect(tester.takeException(), isNull);
     });
   });
-}
-
-class _ImportPicker extends FilePicker {
-  String? content;
-  String extension = 'json';
-
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
-    if (content == null) return null;
-    final bytes = Uint8List.fromList(utf8.encode(content!));
-    return FilePickerResult([
-      PlatformFile(
-        name: 'courses.$extension',
-        size: bytes.length,
-        bytes: bytes,
-      ),
-    ]);
-  }
 }

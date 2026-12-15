@@ -91,20 +91,8 @@ class WidgetService {
       for (final course in all) {
         final dayIdx = course.dayOfWeek - 1;
         if (dayIdx < 0 || dayIdx >= 7 || course.weeks.isEmpty) continue;
-        final clock = CourseClock(course, sectionTimes);
         coursesByDay[dayIdx].add(
-          _PreparedCourse(
-            course: course,
-            start: clock.start,
-            end: clock.end,
-            weeks: course.weeks.toSet(),
-            location: course.location ?? '',
-            color: AppConstants.courseDisplayColor(course.colorValue),
-            colorDark: AppConstants.courseDisplayColor(
-              course.colorValue,
-              dark: true,
-            ),
-          ),
+          _PreparedCourse(course, CourseClock(course, sectionTimes)),
         );
       }
 
@@ -123,47 +111,10 @@ class WidgetService {
         days.add({'date': dateStr, 'week': week ?? 0});
         if (week == null) continue;
 
-        final dayCourses = coursesByDay[date.weekday - 1];
-        if (dayCourses.isEmpty) continue;
-
-        for (final prepared in dayCourses) {
-          if (!prepared.weeks.contains(week)) continue;
-          final course = prepared.course;
-          final start = prepared.start;
-          final end = prepared.end;
-          occurrences.add(
-            _Occurrence(
-              courseId: course.id,
-              date: date,
-              dateStr: dateStr,
-              start:
-                  start == null
-                      ? null
-                      : DateTime(
-                        date.year,
-                        date.month,
-                        date.day,
-                        start.$1,
-                        start.$2,
-                      ),
-              end:
-                  end == null
-                      ? null
-                      : DateTime(
-                        date.year,
-                        date.month,
-                        date.day,
-                        end.$1,
-                        end.$2,
-                      ),
-              startSection: course.startSection,
-              endSection: course.endSection,
-              name: course.name,
-              location: prepared.location,
-              color: prepared.color,
-              colorDark: prepared.colorDark,
-            ),
-          );
+        for (final prepared in coursesByDay[date.weekday - 1]) {
+          if (prepared.weeks.contains(week)) {
+            occurrences.add(_Occurrence(prepared, date, dateStr));
+          }
         }
       }
       occurrences.sort(_compareOccurrences);
@@ -181,64 +132,50 @@ class WidgetService {
   }
 }
 
+/// 一门课程只解析一次钟点、周次和主题色，所有课次共用。
 class _PreparedCourse {
   final Course course;
   final (int, int)? start;
   final (int, int)? end;
   final Set<int> weeks;
-  final String location;
   final int color;
   final int colorDark;
 
-  const _PreparedCourse({
-    required this.course,
-    required this.start,
-    required this.end,
-    required this.weeks,
-    required this.location,
-    required this.color,
-    required this.colorDark,
-  });
+  _PreparedCourse(this.course, CourseClock clock)
+      : start = clock.start,
+        end = clock.end,
+        weeks = course.weeks.toSet(),
+        color = AppConstants.courseDisplayColor(course.colorValue),
+        colorDark = AppConstants.courseDisplayColor(course.colorValue, dark: true);
 }
 
-/// 预先算好的一条课次。同一门课在不同周次会产生不同的 [_Occurrence]。
 class _Occurrence {
-  final String courseId;
+  final _PreparedCourse prepared;
   final DateTime date;
   final String dateStr;
   final DateTime? start;
   final DateTime? end;
-  final int startSection;
-  final int endSection;
-  final String name;
-  final String location;
-  final int color;
-  final int colorDark;
 
-  const _Occurrence({
-    required this.courseId,
-    required this.date,
-    required this.dateStr,
-    required this.start,
-    required this.end,
-    required this.startSection,
-    required this.endSection,
-    required this.name,
-    required this.location,
-    required this.color,
-    required this.colorDark,
-  });
+  _Occurrence(this.prepared, this.date, this.dateStr)
+      : start = _at(date, prepared.start),
+        end = _at(date, prepared.end);
+
+  static DateTime? _at(DateTime date, (int, int)? time) => time == null
+      ? null
+      : DateTime(date.year, date.month, date.day, time.$1, time.$2);
+
+  Course get course => prepared.course;
 
   Map<String, Object> toJson() => {
     'date': dateStr,
     'start': start == null ? '' : _formatDateTime(dateStr, start!),
     'end': end == null ? '' : _formatDateTime(dateStr, end!),
-    'start_section': startSection,
-    'end_section': endSection,
-    'name': name,
-    'location': location,
-    'color': color,
-    'color_dark': colorDark,
+    'start_section': course.startSection,
+    'end_section': course.endSection,
+    'name': course.name,
+    'location': course.location ?? '',
+    'color': prepared.color,
+    'color_dark': prepared.colorDark,
   };
 }
 
@@ -259,13 +196,13 @@ int _compareOccurrences(_Occurrence a, _Occurrence b) {
     return 1;
   }
 
-  final bySection = a.startSection.compareTo(b.startSection);
+  final bySection = a.course.startSection.compareTo(b.course.startSection);
   if (bySection != 0) return bySection;
-  final byEndSection = a.endSection.compareTo(b.endSection);
+  final byEndSection = a.course.endSection.compareTo(b.course.endSection);
   if (byEndSection != 0) return byEndSection;
-  final byName = a.name.compareTo(b.name);
+  final byName = a.course.name.compareTo(b.course.name);
   if (byName != 0) return byName;
-  return a.courseId.compareTo(b.courseId);
+  return a.course.id.compareTo(b.course.id);
 }
 
 String _formatDate(DateTime date) =>

@@ -34,16 +34,12 @@ class NcuAdapter extends SchoolAdapter {
   String get extractJs =>
       r'''
 (function() {
-''' + schoolExtractionRuntimeJs + r'''
+''' + schoolApiRuntimeJs + r'''
   var results = [];
   var seen = {};
 
   function addResult(name, teacher, location, day, secs, weeks) {
-
     name = name.replace(/\(\d{4}[^)]*\)\s*$/, '').trim();
-
-
-
     var key = name + '|' + day + '|' + secs[0] + '|' +
         secs[secs.length - 1] + '|' + weeks.join(',');
     schoolPushCourse(results, seen, key, name, teacher, location, day, secs, weeks);
@@ -76,46 +72,27 @@ class NcuAdapter extends SchoolAdapter {
       '/jsxsd/kbcx/xskbcx_cxXsKb.html?gnmkdm=N2151',
       '/jsxsd/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151'
     ];
-    for (var u = 0; u < urls.length; u++) {
-      for (var tc = 0; tc < termCandidates.length; tc++) {
-        try {
-          var xhr = new XMLHttpRequest();
-          xhr.open('POST', urls[u], false);
-          xhr.setRequestHeader('Content-Type',
-              'application/x-www-form-urlencoded; charset=UTF-8');
-          xhr.send('xnm=' + encodeURIComponent(xnm) + '&xqm=' +
-                   encodeURIComponent(termCandidates[tc]));
-          if (xhr.status !== 200) continue;
-          var data = JSON.parse(xhr.responseText);
-          var list = data.kbList || data.items || data.rows ||
-              (data.datas && (data.datas.kbList || data.datas.items ||
-               data.datas.rows)) || (Array.isArray(data) ? data : []);
-          if (!list || list.length === 0) continue;
-          for (var i = 0; i < list.length; i++) {
-            var it = list[i];
-            if (!it || typeof it !== 'object') { results.push(null); continue; }
-            var day = schoolInteger(it.xqj || it.dayOfWeek || it.weekDay);
-            if (isNaN(day) && (it.xqjmc || it.weekDayName)) {
-              var dm = String(it.xqjmc || it.weekDayName)
-                  .match(/周([一二三四五六日天])|星期([一二三四五六日天])/);
-              if (dm) day = schoolDayMap[dm[1] || dm[2]];
-            }
-            var secs = schoolParseSections(String(
-                it.jcs || it.jc || it.sections || ''));
-            var weeks = schoolParseWeeks(String(
-                it.zcd || it.zc || it.weeks || it.weekDescription || ''));
-            addResult(
-              String(it.kcmc || it.courseName || it.name || ''),
-              it.xm || it.jsxm || it.teacherName || it.teacher || null,
-              it.cdmc || it.jxcd || it.classroomName || it.location || null,
-              day, secs, weeks
-            );
-          }
-          if (results.length > 0) return true;
-        } catch (e) {}
-      }
+    try {
+      var bodies = termCandidates.map(function(term) {
+        return 'xnm=' + encodeURIComponent(xnm) + '&xqm=' + encodeURIComponent(term);
+      });
+    } catch (_) {
+      return false; // 学年或学期值无法编码，继续解析页面上的课表。
     }
-    return false;
+    return schoolQueryCourses(urls, bodies, results, function(data) {
+      return data.kbList || data.items || data.rows ||
+          (data.datas && (data.datas.kbList || data.datas.items || data.datas.rows)) ||
+          (Array.isArray(data) ? data : []);
+    }, function(it) {
+      addResult(
+        String(it.kcmc || it.courseName || it.name || ''),
+        it.xm || it.jsxm || it.teacherName || it.teacher || null,
+        it.cdmc || it.jxcd || it.classroomName || it.location || null,
+        schoolApiDay(it.xqj || it.dayOfWeek || it.weekDay, it.xqjmc || it.weekDayName),
+        schoolParseSections(String(it.jcs || it.jc || it.sections || '')),
+        schoolParseWeeks(String(it.zcd || it.zc || it.weeks || it.weekDescription || ''))
+      );
+    });
   }
 
   // ═══ 策略2：DOM 文本解析（强智/老正方课表单元格格式）═══
@@ -191,7 +168,7 @@ class NcuAdapter extends SchoolAdapter {
   var genericResult = '[]';
   try {
     genericResult = ''' +
-      GenericAdapter.commonExtractJs +
+      GenericAdapter.fallbackJs +
       r''';
     var genericCourses = JSON.parse(genericResult);
     if (Array.isArray(genericCourses) && genericCourses.length > 0) {

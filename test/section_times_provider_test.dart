@@ -28,6 +28,20 @@ void main() {
     expect(prefs.getStringList('custom_section_times_v2')?[1], '10:10,60');
   });
 
+  test('整表变更入队时复制输入，后续单节编辑在上一次保存的基础上执行', () async {
+    SharedPreferences.setMockInitialValues({});
+    final notifier = SectionTimesNotifier();
+    addTearDown(notifier.dispose);
+    final times = {1: const SectionTime('09:30', 90)};
+    final saving = notifier.setAllTimes(times);
+    times.clear();
+    await Future.wait([saving, notifier.setSectionDuration(1, 50)]);
+
+    expect(notifier.state[1]?.timeRange, '09:30-10:20');
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getStringList('custom_section_times_v2')?.first, '09:30,50');
+  });
+
   test('顺延保存期间恢复默认时按操作顺序保留默认时间表', () async {
     SharedPreferences.setMockInitialValues({});
     final notifier = SectionTimesNotifier();

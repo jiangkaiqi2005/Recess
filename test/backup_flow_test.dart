@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/memory_file_picker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -33,7 +34,7 @@ void main() {
   late CourseRepository courses;
   late CoursePlatformRepository platforms;
   late ProviderContainer container;
-  late _BackupPicker picker;
+  late MemoryFilePicker picker;
   const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
   const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
 
@@ -46,7 +47,7 @@ void main() {
       buildNumber: '24',
       buildSignature: 'test',
     );
-    picker = _BackupPicker();
+    picker = MemoryFilePicker(name: 'backup');
     FilePicker.platform = picker;
     database = db.AppDatabase(NativeDatabase.memory());
     semesters = SemesterRepository(database);
@@ -388,33 +389,4 @@ void main() {
       expect(find.text('旧课程'), findsNothing);
     });
   });
-}
-
-class _BackupPicker extends FilePicker {
-  Uint8List? bytes;
-
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async =>
-      bytes == null
-          ? null
-          : FilePickerResult([
-            PlatformFile(
-              name: 'backup.json',
-              size: bytes!.length,
-              bytes: bytes,
-            ),
-          ]);
 }

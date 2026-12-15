@@ -1,27 +1,47 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:recess/core/constants/app_constants.dart';
+import 'package:recess/core/models/course.dart';
 import 'package:recess/features/import/domain/import_course.dart';
+import 'package:recess/features/semester/application/semester_providers.dart';
 
-/// 共享的导入预览列表：按星期分组，支持勾选与时间冲突标红。
-///
-/// 供文件导入（import_screen）与 WebView 教务导入共用，保证两个入口的
-/// 预览交互一致。顶部的「共 N 门」「全选」等操作条由各页面自行渲染，
-/// 这里只负责分组列表本体。
-class ImportPreviewList extends StatelessWidget {
+/// 文件和教务导入共用冲突提示及勾选列表。只有合并时才订阅现有课程。
+class ImportPreviewList extends ConsumerWidget {
   final List<ImportCourse> courses;
-  final Set<String> conflictedNames;
-  final void Function(int index) onToggle;
+  final ImportMode mode;
+  final ValueChanged<int> onToggle;
+  final bool divider;
 
   const ImportPreviewList({
     super.key,
     required this.courses,
-    this.conflictedNames = const {},
+    required this.mode,
     required this.onToggle,
+    this.divider = false,
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final merging = mode == ImportMode.merge;
+    final existing = merging
+        ? ref.watch(scheduleCoursesProvider).valueOrNull ?? const <Course>[]
+        : const <Course>[];
+    final conflicts = conflictNames(courses, existing);
+    return Column(
+      children: [
+        if (conflicts.isNotEmpty)
+          _ImportConflictBanner(
+            names: conflicts,
+            reason: merging ? '与现有课程或彼此同时段重叠' : '所选课程彼此同时段重叠',
+          ),
+        if (divider) const Divider(height: 1),
+        Expanded(child: _list(context, conflicts)),
+      ],
+    );
+  }
+
+  Widget _list(BuildContext context, Set<String> conflictedNames) {
     final theme = Theme.of(context);
     if (courses.isEmpty) {
       return Center(
@@ -63,9 +83,8 @@ class ImportPreviewList extends StatelessWidget {
               ),
               ...indices.map((i) {
                 final c = courses[i];
-                return ImportCoursePreviewTile(
+                return _ImportCoursePreviewTile(
                   course: c,
-                  selected: c.selected,
                   conflicted: conflictedNames.contains(c.name),
                   onTap: () => onToggle(i),
                 );
@@ -141,16 +160,11 @@ class ImportModeSelector extends StatelessWidget {
   }
 }
 
-/// 顶部的时间冲突提示条。传入冲突的课程名称集合，可为空（不显示）。
-class ImportConflictBanner extends StatelessWidget {
+class _ImportConflictBanner extends StatelessWidget {
   final Set<String> names;
   final String reason;
 
-  const ImportConflictBanner({
-    super.key,
-    required this.names,
-    this.reason = '同日同时段重叠',
-  });
+  const _ImportConflictBanner({required this.names, required this.reason});
 
   @override
   Widget build(BuildContext context) {
@@ -183,23 +197,21 @@ class ImportConflictBanner extends StatelessWidget {
 }
 
 /// 单条导入课程预览项（勾选 + 冲突标红）。
-class ImportCoursePreviewTile extends StatelessWidget {
+class _ImportCoursePreviewTile extends StatelessWidget {
   final ImportCourse course;
-  final bool selected;
   final bool conflicted;
   final VoidCallback onTap;
 
-  const ImportCoursePreviewTile({
-    super.key,
+  const _ImportCoursePreviewTile({
     required this.course,
-    required this.selected,
-    this.conflicted = false,
+    required this.conflicted,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final selected = course.selected;
     final borderColor = conflicted
         ? theme.colorScheme.error
         : selected
@@ -212,11 +224,10 @@ class ImportCoursePreviewTile extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 3),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
-          color: selected
-              ? theme.colorScheme.primaryContainer
-                  .withAlpha((0.3 * 255).round())
-              : theme.colorScheme.surfaceContainerHighest
-                  .withAlpha((0.3 * 255).round()),
+          color: (selected
+                  ? theme.colorScheme.primaryContainer
+                  : theme.colorScheme.surfaceContainerHighest)
+              .withAlpha((0.3 * 255).round()),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: borderColor, width: 1.5),
         ),

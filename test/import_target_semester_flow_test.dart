@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'support/memory_file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:recess/core/models/course.dart';
@@ -26,7 +26,21 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    FilePicker.platform = _CoursePicker();
+    FilePicker.platform = MemoryFilePicker()
+      ..content = jsonEncode({
+        'courses': [
+          {
+            'name': '新课程',
+            'dayOfWeek': 2,
+            'startSection': 3,
+            'endSection': 4,
+            'weeks': [1, 2],
+            'color': '#123456',
+            'startTime': '10:05',
+            'endTime': '11:40',
+          },
+        ],
+      });
     database = db.AppDatabase(NativeDatabase.memory());
     container = ProviderContainer(
       overrides: [appDatabaseProvider.overrideWithValue(database)],
@@ -252,44 +266,4 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
-}
-
-class _CoursePicker extends FilePicker {
-  @override
-  Future<FilePickerResult?> pickFiles({
-    String? dialogTitle,
-    String? initialDirectory,
-    FileType type = FileType.any,
-    List<String>? allowedExtensions,
-    Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async {
-    final bytes = Uint8List.fromList(
-      utf8.encode(
-        jsonEncode({
-          'courses': [
-            {
-              'name': '新课程',
-              'dayOfWeek': 2,
-              'startSection': 3,
-              'endSection': 4,
-              'weeks': [1, 2],
-              'color': '#123456',
-              'startTime': '10:05',
-              'endTime': '11:40',
-            },
-          ],
-        }),
-      ),
-    );
-    return FilePickerResult([
-      PlatformFile(name: 'courses.json', size: bytes.length, bytes: bytes),
-    ]);
-  }
 }

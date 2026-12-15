@@ -12,26 +12,52 @@ class CourseCaptureGuideScreen extends StatelessWidget {
     this.onStartCapture,
   });
 
+  static const _preparations = [
+    '已创建并切换到要导入课程的学期',
+    '教务系统当前可以正常访问，课表已经发布',
+    '如学校要求校园网或 VPN，请先完成连接',
+    '抓取时会自动调整课表宽度，部分学校会短暂横屏。登录、浏览和预览均保持竖屏',
+  ];
+
   static const _steps = [
-    _GuideStep(
+    (
       icon: Icons.school_outlined,
       title: '选择学校',
       description: '优先选择列表中的学校；学校未列出时，选择“自定义教务系统 URL”并填写完整网址。',
     ),
-    _GuideStep(
+    (
       icon: Icons.login_rounded,
       title: '登录教务系统',
       description: '内置浏览器会保持竖屏。验证码、短信验证或统一身份认证需要按学校页面提示手动完成。',
     ),
-    _GuideStep(
+    (
       icon: Icons.calendar_view_week_outlined,
       title: '打开个人课表',
       description: '进入“学生个人课表”“我的课表”等页面。内置学校会尝试自动跳转，未跳转时请手动打开。',
     ),
-    _GuideStep(
+    (
       icon: Icons.fact_check_outlined,
       title: '抓取、核对并导入',
       description: '等待课表完整显示后点击右上角“抓取课表”，核对星期、节次和周数，取消不需要的课程后再导入。',
+    ),
+  ];
+
+  static const _issues = [
+    (
+      icon: Icons.hourglass_top_rounded,
+      title: '页面已经打开，但没有自动抓取',
+      description: '等待课表完全显示，再点击右上角“抓取课表”。必要时先刷新页面。',
+    ),
+    (
+      icon: Icons.find_in_page_outlined,
+      title: '提示未找到课程数据',
+      description: '确认当前是个人课表而非首页、考试安排或选课页面，然后重新抓取。',
+    ),
+    (
+      icon: Icons.tune_rounded,
+      title: '学校不在列表或结果有偏差',
+      description:
+          '尝试自定义 URL；如果没有你的学校，请在应用商店或 GitHub 给我留言，我会尽快进行适配。导入前请先核对课程信息。',
     ),
   ];
 
@@ -58,7 +84,15 @@ class CourseCaptureGuideScreen extends StatelessWidget {
             const SizedBox(height: 24),
             Text('开始前', style: theme.textTheme.titleMedium),
             const SizedBox(height: 10),
-            const _PreparationCard(),
+            _guideCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              children: [
+                for (final (i, text) in _preparations.indexed) ...[
+                  if (i > 0) const Divider(height: 17),
+                  _ChecklistItem(text),
+                ],
+              ],
+            ),
             const SizedBox(height: 24),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -73,11 +107,25 @@ class CourseCaptureGuideScreen extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            const _StepTimeline(steps: _steps),
+            _guideCard(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+              children: [
+                for (final (i, step) in _steps.indexed)
+                  _StepRow(step, number: i + 1, isLast: i == _steps.length - 1),
+              ],
+            ),
             const SizedBox(height: 24),
             Text('没有抓取到课程？', style: theme.textTheme.titleMedium),
             const SizedBox(height: 10),
-            const _TroubleshootingCard(),
+            _guideCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              children: [
+                for (final (i, issue) in _issues.indexed) ...[
+                  if (i > 0) const Divider(height: 1),
+                  _TroubleshootingItem(issue),
+                ],
+              ],
+            ),
             const SizedBox(height: 20),
             _PrivacyNote(colors: colors),
             const SizedBox(height: 24),
@@ -152,43 +200,19 @@ class _IntroCard extends StatelessWidget {
   }
 }
 
-class _PreparationCard extends StatelessWidget {
-  const _PreparationCard();
+typedef _GuideItem = ({IconData icon, String title, String description});
 
-  @override
-  Widget build(BuildContext context) {
-    return const Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Column(
-          children: [
-            _ChecklistItem(
-              text: '已创建并切换到要导入课程的学期',
-            ),
-            Divider(height: 17),
-            _ChecklistItem(
-              text: '教务系统当前可以正常访问，课表已经发布',
-            ),
-            Divider(height: 17),
-            _ChecklistItem(
-              text: '如学校要求校园网或 VPN，请先完成连接',
-            ),
-            Divider(height: 17),
-            _ChecklistItem(
-                      text: '抓取时会自动调整课表宽度，部分学校会短暂横屏。登录、浏览和预览均保持竖屏',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+Widget _guideCard({required EdgeInsets padding, required List<Widget> children}) {
+  return Card(
+    margin: EdgeInsets.zero,
+    child: Padding(padding: padding, child: Column(children: children)),
+  );
 }
 
 class _ChecklistItem extends StatelessWidget {
   final String text;
 
-  const _ChecklistItem({required this.text});
+  const _ChecklistItem(this.text);
 
   @override
   Widget build(BuildContext context) {
@@ -207,42 +231,12 @@ class _ChecklistItem extends StatelessWidget {
   }
 }
 
-class _StepTimeline extends StatelessWidget {
-  final List<_GuideStep> steps;
-
-  const _StepTimeline({required this.steps});
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
-        child: Column(
-          children: [
-            for (var index = 0; index < steps.length; index++)
-              _StepRow(
-                step: steps[index],
-                number: index + 1,
-                isLast: index == steps.length - 1,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _StepRow extends StatelessWidget {
-  final _GuideStep step;
+  final _GuideItem step;
   final int number;
   final bool isLast;
 
-  const _StepRow({
-    required this.step,
-    required this.number,
-    required this.isLast,
-  });
+  const _StepRow(this.step, {required this.number, required this.isLast});
 
   @override
   Widget build(BuildContext context) {
@@ -314,52 +308,9 @@ class _StepRow extends StatelessWidget {
   }
 }
 
-class _TroubleshootingCard extends StatelessWidget {
-  const _TroubleshootingCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Column(
-          children: [
-            _TroubleshootingItem(
-              icon: Icons.hourglass_top_rounded,
-              title: '页面已经打开，但没有自动抓取',
-              description: '等待课表完全显示，再点击右上角“抓取课表”。必要时先刷新页面。',
-            ),
-            Divider(height: 1),
-            _TroubleshootingItem(
-              icon: Icons.find_in_page_outlined,
-              title: '提示未找到课程数据',
-              description: '确认当前是个人课表而非首页、考试安排或选课页面，然后重新抓取。',
-            ),
-            Divider(height: 1),
-            _TroubleshootingItem(
-              icon: Icons.tune_rounded,
-              title: '学校不在列表或结果有偏差',
-              description:
-                  '尝试自定义 URL；如果没有你的学校，请在应用商店或 GitHub 给我留言，我会尽快进行适配。导入前请先核对课程信息。',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _TroubleshootingItem extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String description;
-
-  const _TroubleshootingItem({
-    required this.icon,
-    required this.title,
-    required this.description,
-  });
+  final _GuideItem issue;
+  const _TroubleshootingItem(this.issue);
 
   @override
   Widget build(BuildContext context) {
@@ -369,15 +320,15 @@ class _TroubleshootingItem extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 21, color: theme.colorScheme.primary),
+          Icon(issue.icon, size: 21, color: theme.colorScheme.primary),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: theme.textTheme.titleSmall),
+                Text(issue.title, style: theme.textTheme.titleSmall),
                 const SizedBox(height: 3),
-                Text(description, style: theme.textTheme.bodySmall),
+                Text(issue.description, style: theme.textTheme.bodySmall),
               ],
             ),
           ),
@@ -417,16 +368,4 @@ class _PrivacyNote extends StatelessWidget {
       ),
     );
   }
-}
-
-class _GuideStep {
-  final IconData icon;
-  final String title;
-  final String description;
-
-  const _GuideStep({
-    required this.icon,
-    required this.title,
-    required this.description,
-  });
 }

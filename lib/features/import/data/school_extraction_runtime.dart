@@ -36,6 +36,44 @@ const schoolWeekParserJs = r'''
   }
 ''';
 
+/// 只有使用同源课表接口的学校才注入这段脚本。按地址、学期参数依次尝试，
+/// 学校各自决定如何取行、解释字段和去重。无效行保留给预览统计。
+final schoolApiRuntimeJs = [schoolExtractionRuntimeJs, r'''
+  function schoolQueryCourses(urls, bodies, results, rows, add, stopOnPartial) {
+    for (var u = 0; u < urls.length; u++) {
+      for (var b = 0; b < bodies.length; b++) {
+        try {
+          var xhr = new XMLHttpRequest();
+          xhr.open('POST', urls[u], false);
+          xhr.setRequestHeader('Content-Type',
+              'application/x-www-form-urlencoded; charset=UTF-8');
+          xhr.send(bodies[b]);
+          if (xhr.status !== 200) continue;
+          var list = rows(JSON.parse(xhr.responseText));
+          if (!list || !list.length) continue;
+          for (var i = 0; i < list.length; i++) {
+            var item = list[i];
+            if (item && typeof item === 'object') add(item);
+            else results.push(null);
+          }
+          if (results.length) return true;
+        } catch (_) {
+          // 正方的两个地址互为备用，已取得部分记录时不能混入另一份课表。
+          if (stopOnPartial && results.length) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function schoolApiDay(value, label) {
+    var day = schoolInteger(value);
+    if (!isNaN(day) || !label) return day;
+    var match = String(label).match(/(?:周|星期)([一二三四五六日天])/);
+    return match ? schoolDayMap[match[1]] : day;
+  }
+'''].join();
+
 /// 各学校提取脚本共用的 runtime。
 ///
 /// 只放结构一致、可以逐字共享的机械步骤；各校的链接文字正则、href 正则、

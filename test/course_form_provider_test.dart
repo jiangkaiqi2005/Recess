@@ -235,6 +235,20 @@ void main() {
     });
   });
 
+  test('清空单个选填项时，独立钟点和其余原始文本都保留', () {
+    final initial = existing.copyWith(
+      teacher: '教师甲', location: '', notes: '带电脑',
+      startTime: '08:10', endTime: '09:40', useExplicitTimes: true,
+    );
+    final form = CourseFormNotifier(courses)..init(initial);
+    addTearDown(form.dispose);
+    form.setTeacher('');
+    expect(form.state.teacher, isNull);
+    expect(form.state.copyWith(teacher: '教师甲'), initial);
+    expect(form.state.location, '');
+    expect(form.state.notes, '带电脑');
+  });
+
   test('清空教师、教室和备注后保存，三项都被清掉', () async {
     final (form, platformForm) = await openForm(
       existing.copyWith(teacher: '张三', location: '教三-201', notes: '带书'),

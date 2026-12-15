@@ -41,7 +41,7 @@ flutter pub get
 | `native_templates/android/app/src/main/res/xml/course_widget_info.xml` | `android/app/src/main/res/xml/course_widget_info.xml` |
 | `native_templates/android/app/src/main/res/xml/course_widget_{3x2,2x3,4x2,4x4}_info.xml` | `android/app/src/main/res/xml/`（四份尺寸配置，文件名不变） |
 | `native_templates/android/app/src/main/res/layout/course_widget.xml` | `android/app/src/main/res/layout/course_widget.xml` |
-| `native_templates/android/app/src/main/res/layout/course_widget_{3x2,2x3,4x2,4x4}.xml` | `android/app/src/main/res/layout/`（四份外层布局，文件名不变） |
+| `native_templates/android/app/src/main/res/layout/course_widget_{3x2,2x3,4x2}.xml` | `android/app/src/main/res/layout/`（三份非正方形外层布局，2×2 和 4×4 共用 `course_widget.xml`） |
 | `native_templates/android/app/src/main/res/layout/course_widget_content.xml` | `android/app/src/main/res/layout/course_widget_content.xml`（所有尺寸共用内容） |
 | `native_templates/android/app/src/main/res/layout/course_widget_item.xml` | `android/app/src/main/res/layout/course_widget_item.xml` |
 | `native_templates/android/app/src/main/res/drawable/course_widget_background.xml` | `android/app/src/main/res/drawable/course_widget_background.xml` |
@@ -81,7 +81,7 @@ Gradle 模板包含 API 24 最低版本、通知等依赖所需的 desugaring �
 上表的 `{3x2,2x3,4x2,4x4}` 表示分别复制这些尺寸的文件。完整的
 `AndroidManifest.xml` 已注册五个桌面小组件 Receiver、供列表使用的
 RemoteViewsService（`BIND_REMOTEVIEWS` 权限，`exported="false"`）与应用内更新所需的
-FileProvider/安装权限；`AndroidManifest.receiver.xml` 仅作为 Receiver 片段参考。
+FileProvider 和安装权限。五个 Receiver 的注册信息统一维护在这份清单中。
 
 Android 在串行后台队列中一次写入课次、教学周和加载标记，沿用旧版的
 `HomeWidgetPreferences`，升级后无需重新导入。
@@ -91,10 +91,12 @@ Android 在串行后台队列中一次写入课次、教学周和加载标记，
 `WidgetSelector` 只按当前本地时间挑选：今天还有剩余课次时显示列表；今天没有
 剩余课次时显示一条下一节课，并用主题色胶囊标注「明天 · 周五」「周六」
 「下周一」或「11月3日」；`widget_loaded` 为 false 时提示加载课表，已加载但
-剩余时间没有课次时提示学期结束。`CourseWidgetService` 把今天的课次填充到
-小组件里的 `ListView`，`CourseWidgetProvider` 直接渲染不能滚动的兜底条目；
+剩余时间没有课次时提示学期结束。Android 12 及以上用 `RemoteCollectionItems` 把
+当天列表、日期标题和各区域的可见性一次提交给桌面。Android 11 及以下继续由
+`CourseWidgetService` 填充列表，仅在这些系统上调用 `notifyAppWidgetViewDataChanged`。
+所有版本均由 `CourseWidgetProvider` 直接渲染不能滚动的兜底条目。
 条目颜色取自 Dart 写入的 `color` / `color_dark`（`WidgetRender` 与
-`WidgetText` 为两处共用的颜色与时间行格式），表面色、文字色与胶囊色见
+`WidgetText` 负责两处共用的课次内容和时间行格式），表面色、文字色与胶囊色见
 `values/colors.xml` 与 `values-night/colors.xml`。
 
 `WidgetSelector` 同时算出下一次需要刷新的时刻（今天剩余课次中最近的上课或
@@ -159,6 +161,11 @@ flutter run
 卡片居中和比例、深浅色、今日列表、下一节课、两种空状态与点击行为；
 5 列桌面允许占格变化，但卡片仍应按比例居中。检查同时放多个尺寸以及只留新尺寸时，
 修改课程、跨上下课、零点和重启都能恢复刷新。真机验收需记录机型、系统和桌面列数。
+
+跨天回归要在同一张卡片上检查。周一晚上应显示「明天 · 周二」，周二早上应切到
+「周二」和当天课程列表，隐藏「明天」标签。第一节课结束后应只剩后续课程。
+再打开课表、返回桌面，确认不会重新显示周一。在小米 14（HyperOS 4、Android 17）
+上，旧版整卡更新后又通知列表刷新，曾导致桌面把周一的内容重新显示出来。
 
 复制模板后还可以运行挑选类的 JVM 单测（CI 不生成 `android/`，因此不覆盖这部分）：
 

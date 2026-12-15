@@ -159,8 +159,8 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         for (appWidgetId in appWidgetIds) {
             updateAppWidget(context, appWidgetManager, appWidgetId, selection, launchIntent)
         }
-        // 仅今日列表可见时才通知 RemoteViewsService 刷新，避免无课/下一节态下重复解析整学期 JSON。
-        if (selection.mode == WidgetDisplayMode.TODAY) {
+        // Android 12 起列表已随标题一起提交，再通知刷新可能把旧卡片写回桌面。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && selection.mode == WidgetDisplayMode.TODAY) {
             appWidgetManager.notifyAppWidgetViewDataChanged(appWidgetIds, R.id.widget_list)
         }
     }
@@ -175,69 +175,46 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         val views = RemoteViews(context.packageName, layoutId)
         applyCardSize(views, appWidgetManager.getAppWidgetOptions(appWidgetId))
         views.setTextViewText(R.id.widget_title, selection.title)
-        views.setRemoteAdapter(
-            appWidgetId,
-            R.id.widget_list,
-            Intent(context, CourseWidgetService::class.java)
-        )
-        // 条目本身只带 fill-in Intent，点击模板负责拉起 App 的课表页。
-        // 模板是不可变 PendingIntent，系统会忽略 fill-in Intent 的附加数据，
-        // 但条目点击依然会执行模板；这一票不需要深链，所以不改用 FLAG_MUTABLE。
-        views.setPendingIntentTemplate(R.id.widget_list, launchIntent)
         // 根布局、兜底条目与空状态点击都拉起 App 的课表页。
         views.setOnClickPendingIntent(android.R.id.background, launchIntent)
         views.setOnClickPendingIntent(R.id.widget_item_root, launchIntent)
         views.setOnClickPendingIntent(R.id.widget_empty, launchIntent)
 
-        when (selection.mode) {
+        val activeView = when (selection.mode) {
             WidgetDisplayMode.TODAY -> {
-                views.setViewVisibility(R.id.widget_list, View.VISIBLE)
-                views.setViewVisibility(R.id.widget_fallback, View.GONE)
-                views.setViewVisibility(R.id.widget_empty, View.GONE)
-            }
-
-            WidgetDisplayMode.NEXT -> {
-                views.setViewVisibility(R.id.widget_list, View.GONE)
-                views.setViewVisibility(R.id.widget_fallback, View.VISIBLE)
-                views.setViewVisibility(R.id.widget_empty, View.GONE)
-                renderNextOccurrence(context, views, selection)
-            }
-
-            WidgetDisplayMode.SEMESTER_ENDED,
-            WidgetDisplayMode.NOT_LOADED -> {
-                views.setViewVisibility(R.id.widget_list, View.GONE)
-                views.setViewVisibility(R.id.widget_fallback, View.GONE)
-                views.setViewVisibility(R.id.widget_empty, View.VISIBLE)
-                views.setTextViewText(
-                    R.id.widget_empty,
-                    if (selection.mode == WidgetDisplayMode.SEMESTER_ENDED) {
-                        "本学期课程已结束"
-                    } else {
-                        "打开 Recess 加载课表"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val items = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
+                    selection.occurrences.forEachIndexed { index, occurrence ->
+                        items.addItem(index.toLong(), widgetListItem(context, occurrence, index))
                     }
-                )
+                    views.setRemoteAdapter(R.id.widget_list, items.build())
+                } else {
+                    views.setRemoteAdapter(R.id.widget_list, Intent(context, CourseWidgetService::class.java))
+                }
+                views.setPendingIntentTemplate(R.id.widget_list, launchIntent)
+                R.id.widget_list
+            }
+            WidgetDisplayMode.NEXT -> {
+                views.setTextViewText(R.id.widget_capsule, selection.capsule.orEmpty())
+                views.bindOccurrence(context, selection.occurrences.first())
+                R.id.widget_fallback
+            }
+            WidgetDisplayMode.SEMESTER_ENDED, WidgetDisplayMode.NOT_LOADED -> {
+                val message = if (selection.mode == WidgetDisplayMode.SEMESTER_ENDED) {
+                    "本学期课程已结束"
+                } else {
+                    "打开 Recess 加载课表"
+                }
+                views.setTextViewText(R.id.widget_empty, message)
+                R.id.widget_empty
             }
         }
 
+        // 桌面可能复用旧视图，三个区域的可见性每次都要设置。
+        for (id in intArrayOf(R.id.widget_list, R.id.widget_fallback, R.id.widget_empty)) {
+            views.setViewVisibility(id, if (id == activeView) View.VISIBLE else View.GONE)
+        }
         appWidgetManager.updateAppWidget(appWidgetId, views)
-    }
-
-    /** 兜底条目与列表条目同构：色条 + 课程名 / 时间段 / 地点，不能滚动。 */
-    private fun renderNextOccurrence(
-        context: Context,
-        views: RemoteViews,
-        selection: WidgetSelection
-    ) {
-        val occurrence = selection.occurrences.first()
-        views.setTextViewText(R.id.widget_capsule, selection.capsule.orEmpty())
-        views.setTextViewText(R.id.widget_item_name, occurrence.name)
-        views.setTextViewText(R.id.widget_item_time, WidgetText.timeLine(occurrence))
-        views.setTextViewText(R.id.widget_item_location, occurrence.location)
-        views.setInt(
-            R.id.widget_item_bar,
-            "setBackgroundColor",
-            widgetBarColor(context, occurrence)
-        )
     }
 
     /** 点击小组件任意位置打开 App 的课表页（普通启动，不使用深链）。 */

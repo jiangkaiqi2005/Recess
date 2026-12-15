@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'support/node_extractor.dart';
@@ -96,37 +95,20 @@ void main() {
         body: { innerText: '' }
       };
 
-      const result = ${GenericAdapter.commonExtractJs};
-      process.stdout.write(result);
     ''';
-
-    final file = File(
-      '${Directory.systemTemp.path}${Platform.pathSeparator}'
-      'recess_generic_${DateTime.now().microsecondsSinceEpoch}.js',
+    final courses = await runAdapterCourses(
+      GenericAdapter(url: 'https://example.edu'), script, tag: 'generic',
     );
-    await file.writeAsString(script);
-    try {
-      final result = await Process.run(
-        'node',
-        [file.path],
-        stdoutEncoding: utf8,
-        stderrEncoding: utf8,
-      );
-      expect(result.exitCode, 0, reason: result.stderr as String?);
-      final courses = jsonDecode(result.stdout as String) as List<dynamic>;
-      expect(courses, hasLength(1));
-      expect(courses.single, {
-        'name': '高等数学',
-        'teacher': '张老师',
-        'location': '东教101',
-        'dayOfWeek': 1,
-        'startSection': 1,
-        'endSection': 2,
-        'weeks': List<int>.generate(16, (index) => index + 1),
-      });
-    } finally {
-      if (await file.exists()) await file.delete();
-    }
+    expect(courses, hasLength(1));
+    expect(courses.single, {
+      'name': '高等数学',
+      'teacher': '张老师',
+      'location': '东教101',
+      'dayOfWeek': 1,
+      'startSection': 1,
+      'endSection': 2,
+      'weeks': List<int>.generate(16, (index) => index + 1),
+    });
   });
 
   test('正方接口按名称/星期/节次/周次去重，教师与教室不参与键', () async {
@@ -210,18 +192,7 @@ Future<List<dynamic>> _runSingleLine(SchoolAdapter adapter, String text) async {
       this.open = function() {}; this.setRequestHeader = function() {};
       this.send = function() { this.status = 200; this.responseText = '{"kbList":[]}'; };
     };
-    const result = ${adapter.extractForSemester(18)};
-    process.stdout.write(result);
   ''';
-  final directory = await Directory.systemTemp.createTemp('recess_single_line_');
-  try {
-    final file = File('${directory.path}/fixture.js');
-    await file.writeAsString(script);
-    final result = await Process.run('node', [file.path],
-        stdoutEncoding: utf8, stderrEncoding: utf8);
-    expect(result.exitCode, 0, reason: result.stderr.toString());
-    return jsonDecode(result.stdout as String) as List<dynamic>;
-  } finally {
-    await directory.delete(recursive: true);
-  }
+  return await runAdapterExtractor(adapter, script, totalWeeks: 18, tag: 'single_line')
+      as List<dynamic>;
 }

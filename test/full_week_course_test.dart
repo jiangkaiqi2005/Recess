@@ -44,6 +44,21 @@ void main() {
         'weeks': [1, 2],
       };
 
+  test('同名同周的普通课和整周课独立，节次和周次都影响相等判断', () {
+    const full = FullWeekCourse(id: 'a', semesterId: 's1', name: '设计', weeks: [3]);
+    const course = Course(
+      id: 'a', semesterId: 's1', name: '设计', weeks: [3],
+      dayOfWeek: 1, startSection: 1, endSection: 2,
+    );
+    final copy = course.copyWith(weeks: [3]);
+    expect(copy, course);
+    expect(copy.hashCode, course.hashCode);
+    expect({course, copy, course.copyWith(endSection: 3), course.copyWith(weeks: [4])},
+        hasLength(3));
+    expect(course, isNot(full));
+    expect(full, isNot(course));
+  });
+
   group('教务预览', () {
     test('整周记录不要求星期和节次，并显示为「整周」', () {
       final preview = previewWebviewCourses([

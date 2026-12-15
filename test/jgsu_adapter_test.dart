@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'support/node_extractor.dart';
 import 'package:recess/features/import/data/jgsu_adapter.dart';
@@ -405,35 +402,8 @@ function _xhrBodyContains(fragment, responseText) {
 ''';
 
 /// 在 Node 中执行 JGSU 适配器的 [extractJs]，返回解析后的课程列表。
-Future<List<Map<String, dynamic>>> _runExtractor(String setup) async {
-  final raw = await _runExtractorRaw(setup);
-  expect(raw, isA<List<dynamic>>(), reason: '期望课程数组，实际: $raw');
-  return (raw as List).cast<Map<String, dynamic>>();
-}
+Future<List<Map<String, dynamic>>> _runExtractor(String setup) =>
+    runAdapterCourses(JgsuAdapter(), '$_mockHelpers\n$setup', tag: 'jgsu');
 
-/// 在 Node 中执行并返回原始解码结果（数组或 __nav 对象）。
-Future<dynamic> _runExtractorRaw(String setup) async {
-  final script = '''
-    $_mockHelpers
-    $setup
-    const result = ${JgsuAdapter().extractJs};
-    process.stdout.write(result);
-  ''';
-  final file = File(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}'
-    'recess_jgsu_${DateTime.now().microsecondsSinceEpoch}.js',
-  );
-  await file.writeAsString(script);
-  try {
-    final result = await Process.run(
-      'node',
-      [file.path],
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-    );
-    expect(result.exitCode, 0, reason: result.stderr as String?);
-    return jsonDecode(result.stdout as String);
-  } finally {
-    if (await file.exists()) await file.delete();
-  }
-}
+Future<dynamic> _runExtractorRaw(String setup) =>
+    runAdapterExtractor(JgsuAdapter(), '$_mockHelpers\n$setup', tag: 'jgsu');

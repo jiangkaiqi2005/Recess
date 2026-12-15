@@ -6,6 +6,7 @@ import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/utils/week_calculator.dart';
+import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/features/course/domain/course_clock.dart';
 import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
@@ -257,18 +258,12 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
           .read(semesterMutationsProvider)
           .save(semester.copyWith(currentWeekOverride: week));
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('保存失败：$e')),
-        );
-      }
+      if (mounted) showMessage(context, '保存失败：$e');
       return;
     }
     if (!mounted) return;
     _animateToWeek(week, semester.totalWeeks);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('当前周已改为第 $week 周')));
+    showMessage(context, '当前周已改为第 $week 周', replace: true);
   }
 
   /// 选周网格底部弹层，「跳转到第几周」与「修改当前周」共用。
@@ -476,57 +471,36 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     itemCount: fullWeekToday.length + slots.length,
                     itemBuilder: (context, i) {
-                      if (i < fullWeekToday.length) {
-                        final c = fullWeekToday[i];
-                        return ListTile(
-                          leading: SizedBox(
-                            width: 64,
-                            child: Text(
-                              '整周',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          title: Text(c.name),
-                          subtitle: Text(
-                            [
-                              if (c.location != null && c.location!.isNotEmpty)
-                                c.location!,
-                              if (c.teacher != null && c.teacher!.isNotEmpty)
-                                c.teacher!,
-                            ].join(' · '),
-                            style: theme.textTheme.bodySmall,
-                          ),
-                          onTap: () =>
-                              showFullWeekCourseDetailSheet(context, c),
-                        );
-                      }
-                      final slot = slots[i - fullWeekToday.length];
-                      final c = slot.course;
+                      final slot = i < fullWeekToday.length
+                          ? null
+                          : slots[i - fullWeekToday.length];
+                      final course = slot?.course ?? fullWeekToday[i];
                       return ListTile(
                         leading: SizedBox(
                           width: 64,
                           child: Text(
-                            _slotClock(c, sectionTimes),
+                            slot == null ? '整周' : _slotClock(slot.course, sectionTimes),
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ),
-                        title: Text(c.name),
+                        title: Text(course.name),
                         subtitle: Text(
                           [
-                            if (c.location != null && c.location!.isNotEmpty)
-                              c.location!,
-                            if (c.teacher != null && c.teacher!.isNotEmpty)
-                              c.teacher!,
+                            if (course.location?.isNotEmpty == true) course.location!,
+                            if (course.teacher?.isNotEmpty == true) course.teacher!,
                           ].join(' · '),
                           style: theme.textTheme.bodySmall,
                         ),
-                        trailing: _StatusChip(status: slot.status),
-                        onTap: () => showCourseDetailSheet(
-                            context, c, sectionTimes),
+                        trailing: slot == null
+                            ? null
+                            : _StatusChip(status: slot.status),
+                        onTap: slot == null
+                            ? () => showFullWeekCourseDetailSheet(
+                                context, fullWeekToday[i])
+                            : () => showCourseDetailSheet(
+                                context, slot.course, sectionTimes),
                       );
                     },
                   ),

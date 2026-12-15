@@ -1,7 +1,5 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
+import 'support/node_extractor.dart';
 import 'support/webview_parse_helper.dart';
 import 'package:recess/features/import/data/cqu_adapter.dart';
 
@@ -567,30 +565,6 @@ Future<dynamic> _runExtractorRaw(String fixtureSetup, {int runs = 1}) async {
 
     $fixtureSetup
 
-    let result;
-    for (let run = 0; run < $runs; run++) {
-      result = ${CquAdapter().extractJs};
-    }
-    process.stdout.write(result);
   ''';
-
-  final tempFile = File(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}'
-    'recess_cqu_extractor_${DateTime.now().microsecondsSinceEpoch}.js',
-  );
-  await tempFile.writeAsString(script);
-  try {
-    final result = await Process.run(
-      'node',
-      [tempFile.path],
-      stdoutEncoding: utf8,
-      stderrEncoding: utf8,
-    );
-    if (result.exitCode != 0) {
-      fail('Node 执行 CQU 提取脚本失败：${result.stderr}');
-    }
-    return jsonDecode(result.stdout as String);
-  } finally {
-    if (await tempFile.exists()) await tempFile.delete();
-  }
+  return runAdapterExtractor(CquAdapter(), script, runs: runs, tag: 'cqu');
 }

@@ -8,14 +8,16 @@ import 'package:recess/features/import/data/school_adapter.dart';
 ///
 /// [setup] 在提取脚本之前执行，用于安装 document / XMLHttpRequest 等 mock。
 /// [totalWeeks] 非空时改用 [SchoolAdapter.extractForSemester]，为无范围单双周
-/// 提供学期周数上下文。[tag] 只用于临时目录命名，便于失败时定位来源。
+/// 提供学期周数上下文。[runs] 用于在同一页面多次抓取，保留页面状态。
+/// [tag] 只用于临时目录命名，便于失败时定位来源。
 Future<dynamic> runAdapterExtractor(
   SchoolAdapter adapter,
   String setup, {
   int? totalWeeks,
   String tag = 'school',
+  int runs = 1,
 }) =>
-    _runAdapterScript(adapter, setup, totalWeeks: totalWeeks, tag: tag);
+    _runAdapterScript(adapter, setup, totalWeeks: totalWeeks, tag: tag, runs: runs);
 
 /// 同 [runAdapterExtractor]，并在提取脚本执行后求值 [probe]，返回
 /// (提取结果, 探测值)。提取脚本只返回固定的 JSON（如 `{"__nav":true}`），
@@ -43,6 +45,7 @@ Future<dynamic> _runAdapterScript(
   int? totalWeeks,
   String tag = 'school',
   String? probe,
+  int runs = 1,
 }) async {
   final extractor = totalWeeks == null
       ? adapter.extractJs
@@ -52,7 +55,10 @@ Future<dynamic> _runAdapterScript(
       : 'JSON.stringify({result: JSON.parse(result), probe: ($probe)})';
   final script = '''
     $setup
-    const result = $extractor;
+    let result;
+    for (let run = 0; run < $runs; run++) {
+      result = $extractor;
+    }
     process.stdout.write($output);
   ''';
   final directory = await Directory.systemTemp.createTemp('recess_${tag}_');

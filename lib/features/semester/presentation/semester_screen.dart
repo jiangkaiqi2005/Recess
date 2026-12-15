@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/utils/week_calculator.dart';
+import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/load_failed_view.dart';
 import 'package:recess/features/semester/application/semester_form_provider.dart';
 import 'package:recess/features/semester/application/semester_mutations.dart';
@@ -339,20 +340,10 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
             SizedBox(
               width: double.infinity,
               child: FilledButton(
-                onPressed: semester.name.trim().isEmpty ? null : () async {
-                  try {
-                    await ref.read(semesterFormProvider.notifier).save(
-                          activate: widget.fromImport || _activate,
-                        );
-                    if (context.mounted) Navigator.of(context).pop(true);
-                  } catch (e) {
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('保存失败：$e')),
-                      );
-                    }
-                  }
-                },
+                onPressed: semester.name.trim().isEmpty
+                    ? null
+                    : () => _submit(() => ref.read(semesterFormProvider.notifier)
+                        .save(activate: widget.fromImport || _activate)),
                 child: Text(isEdit ? '保存' : '创建'),
               ),
             ),
@@ -360,21 +351,8 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
-                  onPressed: () async {
-                    try {
-                      await ref.read(semesterMutationsProvider).save(
-                            widget.initial!,
-                            activate: true,
-                          );
-                      if (context.mounted) Navigator.of(context).pop(true);
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('保存失败：$e')),
-                        );
-                      }
-                    }
-                  },
+                  onPressed: () => _submit(() => ref.read(semesterMutationsProvider)
+                      .save(widget.initial!, activate: true)),
                   child: const Text('设为当前学期'),
                 ),
               ),
@@ -382,7 +360,7 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
               SizedBox(
                 width: double.infinity,
                 child: TextButton(
-                  onPressed: () => _delete(context, ref),
+                  onPressed: _delete,
                   child: Text('删除学期',
                       style: TextStyle(color: theme.colorScheme.error)),
                 ),
@@ -394,35 +372,24 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
     );
   }
 
-  Future<void> _delete(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除学期'),
-        content: const Text('该学期下的课程也会一并删除，且不可撤销。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+  Future<void> _submit(Future<void> Function() action, {String verb = '保存'}) async {
+    try {
+      await action();
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (e) {
+      if (mounted) showMessage(context, '${verb}失败：$e');
+    }
+  }
+
+  Future<void> _delete() async {
+    final confirmed = await confirmAction(
+      context,
+      title: '删除学期',
+      message: '该学期下的课程也会一并删除，且不可撤销。',
+      confirmLabel: '删除',
     );
-    if (confirmed == true) {
-      try {
-        await ref.read(semesterFormProvider.notifier).delete();
-        if (context.mounted) Navigator.of(context).pop(true);
-      } catch (e) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('删除失败：$e')),
-          );
-        }
-      }
+    if (confirmed && mounted) {
+      await _submit(ref.read(semesterFormProvider.notifier).delete, verb: '删除');
     }
   }
 }
