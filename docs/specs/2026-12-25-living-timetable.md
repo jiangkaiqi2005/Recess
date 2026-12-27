@@ -198,8 +198,8 @@
 | 语义 | API 34+ | API 30–33 | API < 30 | 小米 14 效果 | 用于 |
 | --- | --- | --- | --- | --- | --- |
 | `tick` | `SEGMENT_TICK` | `CLOCK_TICK` | `CLOCK_TICK` | `TICK` | 扫选、标尺、涂抹、翻周、步进、选择 |
-| `press` | `KEYBOARD_TAP` | `KEYBOARD_TAP` | `KEYBOARD_TAP` | 待真机确认（原 `GESTURE_END` 为 `TICK` 且 ColorOS 13 不振） | 底栏点击与拖动跨段、开关、点课程卡片与整周课色条、右上角「设置」、设置页可点选项 |
-| `open` | `LONG_PRESS` | `LONG_PRESS` | `LONG_PRESS` | `CLICK`（推断，待真机确认） | 长按打开菜单或标尺 |
+| `press` | `KEYBOARD_TAP` | `KEYBOARD_TAP` | `KEYBOARD_TAP` | `THUD`（2026-12-27 实测 `THUD(MEDIUM)`，走 MIUI_SDK `effectId=3`，约 65 ms） | 底栏点击与拖动跨段、开关、点课程卡片与整周课色条、右上角「设置」、设置页可点选项 |
+| `open` | `LONG_PRESS` | `LONG_PRESS` | `LONG_PRESS` | `CLICK`（实测） | 长按打开菜单或标尺 |
 | `grab` | `DRAG_START` | `LONG_PRESS` | `LONG_PRESS` | `HEAVY_CLICK` | 长按课程卡片 |
 | `success` | `CONFIRM` | `CONFIRM` | `KEYBOARD_TAP` | `CLICK` | 保存、导入、删除成功 |
 | `error` | `REJECT` | `REJECT` | `LONG_PRESS` | `DOUBLE_CLICK` | 校验失败、操作失败 |
