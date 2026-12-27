@@ -11,7 +11,7 @@ Recess 课表页采用「一切从手指下长出来」的交互体系（见 [20
 
 2. **原生 `HapticFeedbackConstants` 六语义与节流冷却（`MainActivity.kt` + `lib/core/haptics/app_haptics.dart`）**
    - 通过 `io.github.jiangkaiqi2005.recess/haptics` 调用 `decorView.performHapticFeedback`，零 `VIBRATE` 权限，自动遵循系统触感开关；低版本、非 Android 或测试环境回退至 Flutter `HapticFeedback`。
-   - 六个语义及 Android API 分级映射：`tick`（API 34+ `SEGMENT_TICK` / 33− `CLOCK_TICK`）、`press`（API 30+ `GESTURE_END` / 29− `KEYBOARD_TAP`）、`open`（全版本 `LONG_PRESS`）、`grab`（API 34+ `DRAG_START` / 33− `LONG_PRESS`）、`success`（API 30+ `CONFIRM` / 29− `KEYBOARD_TAP`）、`error`（API 30+ `REJECT` / 29− `LONG_PRESS`）。
+   - 六个语义及 Android API 分级映射：`tick`（API 34+ `SEGMENT_TICK` / 33− `CLOCK_TICK`）、`press`（全版本统一 `KEYBOARD_TAP`：原 `GESTURE_END` 在 HyperOS 4 仅为与 `tick` 同档的极轻 `TICK`、在 ColorOS 13 上不振，已弃用）、`open`（全版本 `LONG_PRESS`）、`grab`（API 34+ `DRAG_START` / 33− `LONG_PRESS`）、`success`（API 30+ `CONFIRM` / 29− `KEYBOARD_TAP`）、`error`（API 30+ `REJECT` / 29− `LONG_PRESS`）。
    - `HapticThrottle` 强制 `tick` 最小间隔 40 ms，`open`/`grab`/`success`/`error` 强震后 80 ms 内屏蔽 `tick`，防止高频刻度打断强震动。
 
 3. **一次性静态模糊背景，全仓零 `BackdropFilter`（`lib/core/widgets/static_blur_backdrop.dart`）**

@@ -467,6 +467,231 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('底栏左右拖动跨段与甩动切到新段各震一次 press，未跨段不震也不重复震',
+      (tester) async {
+    await pumpSchedule(tester);
+    expect(haptics, isEmpty);
+
+    // 1. 首次 moveBy(20) 越过触摸阈值触发 dragStart，第二次 moveBy(20) 有效位移 20 dp（zoom ≈ 0.22）留在课表侧：不震。
+    var gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-schedule'))),
+    );
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(haptics, isEmpty);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+
+    // 2. 跨过半段进入今日侧：跨中点震一次，松手落点同段不再重复震。
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-schedule'))),
+    );
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(60, 0)); // zoom = 60/92 ≈ 0.65 > 0.5
+    await tester.pump();
+    expect(haptics, ['press']);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(haptics, ['press']);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsOneWidget);
+
+    // 3. 从今日侧拖回课表侧：跨回中点再震一次 press，松手不重复。
+    haptics.clear();
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-capsule'))),
+    );
+    await gesture.moveBy(const Offset(-20, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-60, 0)); // zoom ≈ 0.35 < 0.5
+    await tester.pump();
+    expect(haptics, ['press']);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(haptics, ['press']);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+
+    // 4. 手指标段内位移未过中点（累计 delta 15 dp，zoom ≈ 0.16），但 60 ms 内快速移动并松手：
+    // 速度投影落今日侧，仅松手震一次 press，拖动中不震。
+    haptics.clear();
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-capsule'))),
+    );
+    await gesture.moveBy(
+      const Offset(20, 0),
+      timeStamp: const Duration(milliseconds: 40),
+    );
+    await tester.pump();
+    await gesture.moveBy(
+      const Offset(15, 0),
+      timeStamp: const Duration(milliseconds: 60),
+    );
+    await tester.pump();
+    expect(haptics, isEmpty);
+    await gesture.up(timeStamp: const Duration(milliseconds: 70));
+    await tester.pumpAndSettle();
+    expect(haptics, ['press']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('无当前周（尚未开学）时底栏拖动指示器保持零震动且不进入单日',
+      (tester) async {
+    await pumpSchedule(
+      tester,
+      startDate: today.add(const Duration(days: 14)),
+    );
+    haptics.clear();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-schedule'))),
+    );
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(80, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    expect(haptics, isEmpty);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('底栏跨中点后再跨回松手不重复震，今日侧未过中点松手也不震',
+      (tester) async {
+    await pumpSchedule(tester);
+
+    // 1. 课表侧跨到今日侧（震 1 次）再跨回课表侧（再震 1 次），松手与最后所在段一致不再震。
+    var gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-schedule'))),
+    );
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(60, 0));
+    await tester.pump();
+    expect(haptics, ['press']);
+    await gesture.moveBy(const Offset(-70, 0)); // zoom 回到 0.0 < 0.5
+    await tester.pump();
+    expect(haptics, ['press', 'press']);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(haptics, ['press', 'press']);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+
+    // 2. 今日侧小幅左拖未过中点（zoom ≈ 0.67 > 0.5）松手留在原段：全程不震。
+    await tester.tap(find.byKey(const Key('schedule-dock-today')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('schedule-day-title-text')), findsOneWidget);
+    haptics.clear();
+
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-capsule'))),
+    );
+    await gesture.moveBy(const Offset(-20, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-30, 0)); // zoom = 1 - 30/92 ≈ 0.67 > 0.5
+    await tester.pump();
+    expect(haptics, isEmpty);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(haptics, isEmpty);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('从今日侧未过中点向左甩动松手投影落到课表侧时仅松手震一次 press',
+      (tester) async {
+    await pumpSchedule(tester);
+    await tester.tap(find.byKey(const Key('schedule-dock-today')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('schedule-day-title-text')), findsOneWidget);
+    haptics.clear();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-capsule'))),
+    );
+    // 有效位移 20 dp：zoom = 1 - 20/92 ≈ 0.78 未过中点，但左甩投影落到课表侧。
+    await gesture.moveBy(
+      const Offset(-20, 0),
+      timeStamp: const Duration(milliseconds: 40),
+    );
+    await tester.pump();
+    await gesture.moveBy(
+      const Offset(-20, 0),
+      timeStamp: const Duration(milliseconds: 60),
+    );
+    await tester.pump();
+    expect(haptics, isEmpty);
+    await gesture.up(timeStamp: const Duration(milliseconds: 70));
+    await tester.pumpAndSettle();
+
+    expect(haptics, ['press']);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点击底栏「课表」「今日」在当前周与单日各态均触发 press 且零 tick',
+      (tester) async {
+    await pumpSchedule(tester);
+
+    // 已在当前周再点「课表」（按压回弹提示长按）：同样触发 press。
+    await tester.tap(find.byKey(const Key('schedule-dock-schedule')));
+    await tester.pumpAndSettle();
+    expect(haptics, ['press']);
+
+    haptics.clear();
+    await tester.tap(find.byKey(const Key('schedule-dock-today')));
+    await tester.pumpAndSettle();
+    expect(haptics, ['press']);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsOneWidget);
+
+    // 已在今日态再点「今日」：仍触发 press。
+    haptics.clear();
+    await tester.tap(find.byKey(const Key('schedule-dock-today')));
+    await tester.pumpAndSettle();
+    expect(haptics, ['press']);
+
+    haptics.clear();
+    await tester.tap(find.byKey(const Key('schedule-dock-schedule')));
+    await tester.pumpAndSettle();
+    expect(haptics, ['press']);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('非当前周拖底栏跨段进入今日仅一次 press 且全程零 tick',
+      (tester) async {
+    await pumpSchedule(tester);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ScheduleScreen)),
+    );
+    container.read(selectedWeekProvider.notifier).goTo(5, totalWeeks: 18);
+    await tester.pumpAndSettle();
+    expect(find.text('第 5 周'), findsOneWidget);
+    haptics.clear();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(const Key('schedule-dock-capsule'))),
+    );
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(60, 0));
+    await tester.pump();
+    expect(haptics, ['press']);
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(haptics, ['press']);
+    expect(find.byKey(const Key('schedule-day-title-text')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('底栏指示器跟手 1:1 拖动、过半切换实心日历图标，点击今日放大单日视图再点课表缩回',
       (tester) async {
     final progress = ValueNotifier<double>(0.0);

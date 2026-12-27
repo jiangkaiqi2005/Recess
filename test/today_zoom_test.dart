@@ -25,6 +25,51 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('today_zoom_math 纯函数单测', () {
+    test('resolveDockDragWantsToday 中点与速度投影阈值与控制器规则一致', () {
+      expect(
+        resolveDockDragWantsToday(zoom: 0.49, velocityPerSegment: 0),
+        isFalse,
+      );
+      expect(
+        resolveDockDragWantsToday(zoom: 0.5, velocityPerSegment: 0),
+        isTrue,
+      );
+      expect(
+        resolveDockDragWantsToday(zoom: 0.2, velocityPerSegment: 2.0),
+        isFalse,
+      );
+      expect(
+        resolveDockDragWantsToday(zoom: 0.2, velocityPerSegment: 2.5),
+        isTrue,
+      );
+      expect(
+        resolveDockDragWantsToday(zoom: 0.0, velocityPerSegment: 2.3),
+        isTrue,
+      );
+      expect(
+        resolveDockDragWantsToday(zoom: 0.9, velocityPerSegment: -10),
+        isFalse,
+      );
+      // 严格 > 2.2 阈值边界：2.2 本身需靠投影 >= 0.5 才落今日侧。
+      expect(
+        resolveDockDragWantsToday(zoom: 0.2, velocityPerSegment: 2.2),
+        isFalse,
+      );
+      expect(
+        resolveDockDragWantsToday(zoom: 0.24, velocityPerSegment: 2.2),
+        isTrue,
+      );
+      // 今日侧左甩由投影公式回落课表侧。
+      expect(
+        resolveDockDragWantsToday(zoom: 0.5, velocityPerSegment: -2.0),
+        isFalse,
+      );
+      expect(
+        resolveDockDragWantsToday(zoom: 0.8, velocityPerSegment: -2.0),
+        isTrue,
+      );
+    });
+
     test('computeDayColumnGeometry 在 zoom = 0 / 0.5 / 1 下精确满足插值公式', () {
       const w = 350.0;
       // zoom = 0: 7 等分

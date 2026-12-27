@@ -272,3 +272,15 @@ String courseStatusLabel(CourseStatus status) => switch (status) {
       CourseStatus.upcoming => '未开始',
       CourseStatus.done => '已结束',
     };
+
+/// 底栏指示器松手落定的目标段归属（`true` 为「今日」侧，`false` 为「课表」侧）。
+///
+/// 与 `ScheduleZoomController.endDockDrag` 共用同一速度投影公式，保证底栏在松手时
+/// 判断「是否切到新段并触发 press 震动」与实际视图落定完全一致。
+bool resolveDockDragWantsToday({
+  required double zoom,
+  required double velocityPerSegment,
+}) {
+  final projected = zoom + velocityPerSegment * 0.12;
+  return projected >= 0.5 || velocityPerSegment > 2.2;
+}

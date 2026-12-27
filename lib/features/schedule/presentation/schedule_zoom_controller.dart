@@ -140,6 +140,9 @@ class ScheduleZoomController {
   /// 逻辑上是否处于单日态（或正在放大/拖动中）。
   bool get isZoomed => isZoomedNotifier.value;
 
+  /// 底栏拖动期间是否处于「无当前周禁止进入单日」拦截态（松手前读取）。
+  bool get isDockDragBlockedNoCurrentWeek => _dockBlockedNoCurrentWeek;
+
   /// 当前聚焦的合法整数天索引 `[0, totalWeeks * 7 - 1]`。
   int get focusedDayIndex => _dayController.value.round().clamp(0, _maxDay);
 
@@ -640,8 +643,10 @@ class ScheduleZoomController {
   }) {
     if (!_dockDragging) return;
     _dockDragging = false;
-    final projected = _zoomController.value + velocityPerSegment * 0.12;
-    final wantsToday = projected >= 0.5 || velocityPerSegment > 2.2;
+    final wantsToday = resolveDockDragWantsToday(
+      zoom: _zoomController.value,
+      velocityPerSegment: velocityPerSegment,
+    );
 
     if (_dockBlockedNoCurrentWeek) {
       final triedToEnter =

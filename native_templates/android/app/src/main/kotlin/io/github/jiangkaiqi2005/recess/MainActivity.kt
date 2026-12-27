@@ -101,11 +101,9 @@ class MainActivity : FlutterActivity() {
             } else {
                 HapticFeedbackConstants.CLOCK_TICK
             }
-            "press" -> if (sdk >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.GESTURE_END
-            } else {
-                HapticFeedbackConstants.KEYBOARD_TAP
-            }
+            // KEYBOARD_TAP 在所有机型上都走稳定的按键确认反馈；原 GESTURE_END 在 HyperOS 上仅为极轻 TICK
+            //（与翻页 tick 同档无区分度），在 ColorOS 13 上甚至不振。
+            "press" -> HapticFeedbackConstants.KEYBOARD_TAP
             "open" -> HapticFeedbackConstants.LONG_PRESS
             "grab" -> if (sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 HapticFeedbackConstants.DRAG_START

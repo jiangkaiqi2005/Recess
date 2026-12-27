@@ -10,6 +10,7 @@ import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/widgets/glass_pill_menu.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
+import 'package:recess/features/schedule/domain/today_zoom_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_zoom_controller.dart';
 import 'package:recess/features/schedule/presentation/week_ruler_overlay.dart';
 
@@ -93,6 +94,7 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
   bool _schedulePressed = false;
   bool _todayPressed = false;
   bool _draggingDock = false;
+  bool _dockDragSegmentIsToday = false;
 
   @override
   void dispose() {
@@ -225,12 +227,18 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
       currentWeek: widget.currentWeek,
       todayWeekday: widget.now.weekday,
     );
+    _dockDragSegmentIsToday = widget.zoomController.zoom >= 0.5;
   }
 
   void _onDockDragUpdate(DragUpdateDetails details) {
     if (!_draggingDock) return;
     final delta = (details.primaryDelta ?? 0.0) / ScheduleBottomBar.segmentWidth;
     widget.zoomController.updateDockDrag(delta);
+    final segmentIsToday = widget.zoomController.zoom >= 0.5;
+    if (segmentIsToday != _dockDragSegmentIsToday) {
+      _dockDragSegmentIsToday = segmentIsToday;
+      AppHaptics.press();
+    }
   }
 
   void _onDockDragEnd(DragEndDetails details) {
@@ -238,6 +246,13 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     _draggingDock = false;
     final velocity =
         (details.primaryVelocity ?? 0.0) / ScheduleBottomBar.segmentWidth;
+    final blockedNoCurrentWeek =
+        widget.zoomController.isDockDragBlockedNoCurrentWeek;
+    final landingSegmentIsToday = !blockedNoCurrentWeek &&
+        resolveDockDragWantsToday(
+          zoom: widget.zoomController.zoom,
+          velocityPerSegment: velocity,
+        );
     widget.zoomController.endDockDrag(
       velocityPerSegment: velocity,
       viewedWeek: widget.selectedWeek,
@@ -246,6 +261,11 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
       jumpToPageSilently: widget.onJumpToPageSilently,
       onBlockedNoCurrentWeek: widget.onBlockedNoCurrentWeek,
     );
+    if (!blockedNoCurrentWeek &&
+        landingSegmentIsToday != _dockDragSegmentIsToday) {
+      _dockDragSegmentIsToday = landingSegmentIsToday;
+      AppHaptics.press();
+    }
   }
 
   void _onDockDragCancel() {
