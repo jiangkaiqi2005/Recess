@@ -5,12 +5,15 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
+import 'package:recess/core/widgets/fluid_bottom_sheet.dart';
 import 'package:recess/data/repositories/backup_repository.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
 import 'package:recess/features/notification/application/reminder_settings_provider.dart';
 import 'package:recess/features/update/application/app_update_controller.dart';
 import 'package:recess/features/update/presentation/update_dialog.dart';
+import '../application/haptics_settings_provider.dart';
 import '../application/theme_mode_provider.dart';
 import 'section_time_editor.dart';
 import '../application/backup_service.dart';
@@ -30,6 +33,7 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
+    final hapticsEnabled = ref.watch(hapticsEnabledProvider);
     final reminder = ref.watch(reminderSettingsProvider);
     final appUpdate = ref.watch(appUpdateControllerProvider);
     return Scaffold(
@@ -42,14 +46,29 @@ class SettingsScreen extends ConsumerWidget {
       ),
       body: ListView(
         children: [
-          // ── 外观 ──
-          const _SectionHeader('外观'),
+          // ── 外观与交互 ──
+          const _SectionHeader('外观与交互'),
           _AppearanceCard(
             mode: mode,
-            onChanged:
-                (next) =>
-                    ref.read(themeModeProvider.notifier).setThemeMode(next),
+            onChanged: (next) {
+              AppHaptics.tick();
+              ref.read(themeModeProvider.notifier).setThemeMode(next);
+            },
           ),
+          SwitchListTile(
+            key: const Key('settings-haptics-switch'),
+            secondary: const Icon(Icons.vibration_outlined),
+            title: const Text('触感反馈'),
+            subtitle: const Text('翻周、点按与菜单扫选时提供细腻线性马达震动'),
+            value: hapticsEnabled,
+            onChanged: (enabled) async {
+              await ref
+                  .read(hapticsEnabledProvider.notifier)
+                  .setEnabled(enabled);
+              if (enabled) AppHaptics.press();
+            },
+          ),
+          const Divider(height: 1),
 
           // ── 学期 ──
           const _SectionHeader('学期'),
@@ -82,10 +101,12 @@ class SettingsScreen extends ConsumerWidget {
                     await ref.read(notificationServiceProvider).requestPermission();
                 if (!context.mounted) return;
                 if (!granted) {
+                  AppHaptics.error();
                   showMessage(context, '需要通知权限才能开启课前提醒，请在系统设置中授权');
                   return;
                 }
               }
+              AppHaptics.press();
               await ref.read(reminderSettingsProvider.notifier).setEnabled(enabled);
             },
           ),
@@ -104,9 +125,12 @@ class SettingsScreen extends ConsumerWidget {
                       ],
                       selected: {reminder.leadMinutes},
                       showSelectedIcon: false,
-                      onSelectionChanged: (s) => ref
-                          .read(reminderSettingsProvider.notifier)
-                          .setLeadMinutes(s.first),
+                      onSelectionChanged: (s) {
+                        AppHaptics.tick();
+                        ref
+                            .read(reminderSettingsProvider.notifier)
+                            .setLeadMinutes(s.first);
+                      },
                     ),
                   ),
                 ],
@@ -159,7 +183,10 @@ class SettingsScreen extends ConsumerWidget {
             onTap:
                 appUpdate.isBusy
                     ? null
-                    : () => _checkForUpdates(context, ref, appUpdate),
+                    : () {
+                        AppHaptics.press();
+                        _checkForUpdates(context, ref, appUpdate);
+                      },
           ),
           const Divider(height: 1),
 
@@ -189,7 +216,10 @@ class SettingsScreen extends ConsumerWidget {
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: const Icon(Icons.chevron_right),
-      onTap: onTap,
+      onTap: () {
+        AppHaptics.press();
+        onTap();
+      },
     );
   }
 
@@ -251,7 +281,7 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   void _showSectionTimeEditor(BuildContext context) {
-    showModalBottomSheet(
+    showFluidModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,

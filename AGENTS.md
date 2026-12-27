@@ -23,7 +23,7 @@ flutter build appbundle --release                            # Android AAB
 
 ### Platform directories are gitignored
 
-`android/` is gitignored and regenerated via `flutter create . --platforms=android` after a fresh clone. Do not commit generated platform directories. Android widget integration code lives in `native_templates/android/` and is documented in `WIDGET_SETUP.md`.
+`android/` is gitignored and regenerated via `flutter create . --platforms=android` after a fresh clone. Do not commit generated platform directories. Android widget integration code lives in `native_templates/android/` and is documented in `WIDGET_SETUP.md`. `MainActivity.kt`（原生触觉与小组件/更新通道）与 `AndroidManifest.xml`（含 `android:enableOnBackInvokedCallback="true"`）均以 `native_templates/android/` 为源码真源，任何修改必须同步到本机 `android/` 对应文件并保持一致。
 
 ### Generated files
 
@@ -68,7 +68,8 @@ go_router, declared once in `app/router.dart`. Screens `context.push` existing r
 - Weeks are 1-based; `computeCurrentWeek(startDate, today)` returns 0 if before start. `currentWeekOverride` on `Semester` takes precedence over the computed week (for调课/假期).
 - Default course color is `0xFF5B8DEF` (the app's primary blue); 10-color palette in the editor.
 - Material 组件一律从 `package:material_ui/material_ui.dart` 导入；`package:flutter/material.dart` 在 Flutter 3.47 后已弃用，CI 的 `--fatal-infos` 会拦截。
-- Pure logic (week math, parsers, conflict detection) goes in `core/utils/` or `features/*/domain/` and is unit-tested. Existing tests include: `week_calculator`, `ics_parser`, `json_importer`, `import_course`, `schedule_helpers`, `course_platform_repository`, `backup_repository`, `app_database_migration`.
+- 课表交互与动效红线（见 `docs/adr/0004-fluid-motion-and-native-haptics.md`）：全部空间动效使用真实 `SpringSimulation`（禁止 `SpringCurve`）且静止零活动 `Ticker`；全仓零 `BackdropFilter`（静态景深走 `StaticBlurBackdropHost`）；`WeekView` 零 `LayoutBuilder` 与零整页缩放/`Opacity`；整页生长缩放走 `SnapshotWidget`；课表顶栏固定 `AppBar(automaticallyImplyLeading: false)` 并经 `ModalRoute.registerPopEntry` 拦截返回键。
+- Pure logic (week math, parsers, conflict detection, motion/ruler/zoom math) goes in `core/utils/`, `core/motion/`, or `features/*/domain/` and is unit-tested. Existing tests include: `week_calculator`, `ics_parser`, `json_importer`, `import_course`, `schedule_helpers`, `course_platform_repository`, `backup_repository`, `app_database_migration`, `app_motion`, `app_haptics`, `glass_pill_menu`, `course_detail_morph`, `page_morph`, `today_zoom`, `week_ruler`, `perf_regression`.
 
 ## CI
 

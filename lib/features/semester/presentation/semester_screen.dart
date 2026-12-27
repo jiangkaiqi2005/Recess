@@ -3,10 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
+import 'package:recess/core/widgets/fluid_bottom_sheet.dart';
 import 'package:recess/core/widgets/load_failed_view.dart';
+import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/features/semester/application/semester_form_provider.dart';
 import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
@@ -73,9 +76,10 @@ class SemesterScreen extends ConsumerWidget {
   }
 
   void _openEdit(BuildContext context, WidgetRef ref, Semester? initial) {
-    showModalBottomSheet(
+    showFluidModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      showDragHandle: false,
       builder: (_) => SemesterEditSheet(initial: initial, now: now),
     ).then((changed) {
       if (changed == true) {
@@ -108,59 +112,62 @@ class _SemesterCard extends StatelessWidget {
     final range =
         '${DateFormat('yyyy-MM-dd').format(semester.startDate)} ~ ${DateFormat('yyyy-MM-dd').format(end)}';
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: theme.cardColor,
-          borderRadius: BorderRadius.circular(16),
-          border: isActive
-              ? Border.all(color: theme.colorScheme.primary, width: 1.5)
-              : null,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(semester.name.isEmpty ? '未命名学期' : semester.name,
-                          style: theme.textTheme.titleMedium),
-                      if (isActive) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
+    return TactilePress(
+      pressedScale: 0.975,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: theme.cardColor,
+            borderRadius: BorderRadius.circular(16),
+            border: isActive
+                ? Border.all(color: theme.colorScheme.primary, width: 1.5)
+                : null,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(semester.name.isEmpty ? '未命名学期' : semester.name,
+                            style: theme.textTheme.titleMedium),
+                        if (isActive) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.primary
+                                  .withAlpha((0.12 * 255).round()),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text('当前',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.primary,
+                                )),
                           ),
-                          decoration: BoxDecoration(
-                            color: theme.colorScheme.primary
-                                .withAlpha((0.12 * 255).round()),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text('当前',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.primary,
-                              )),
-                        ),
+                        ],
                       ],
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(range, style: theme.textTheme.labelSmall),
-                  const SizedBox(height: 2),
-                  Text('共 ${semester.totalWeeks} 周 · $weekLabel',
-                      style: theme.textTheme.labelSmall
-                          ?.copyWith(color: theme.hintColor)),
-                ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(range, style: theme.textTheme.labelSmall),
+                    const SizedBox(height: 2),
+                    Text('共 ${semester.totalWeeks} 周 · $weekLabel',
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: theme.hintColor)),
+                  ],
+                ),
               ),
-            ),
-            Icon(Icons.chevron_right, color: theme.hintColor),
-          ],
+              Icon(Icons.chevron_right, color: theme.hintColor),
+            ],
+          ),
         ),
       ),
     );
@@ -294,24 +301,27 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
                 children: [
                   Switch(
                     value: _overrideOn,
-                    onChanged: (v) => setState(() {
-                      _overrideOn = v;
-                      if (!v) {
-                        ref
-                            .read(semesterFormProvider.notifier)
-                            .setCurrentWeekOverride(null);
-                      } else {
-                        // 默认使用计算出的当前周，而非最后一周
-                        final computedWeek = computeCurrentWeek(
-                            semester.startDate, DateTime.now());
-                        final defaultWeek =
-                            clampWeek(computedWeek, semester.totalWeeks);
-                        ref
-                            .read(semesterFormProvider.notifier)
-                            .setCurrentWeekOverride(
-                                semester.currentWeekOverride ?? defaultWeek);
-                      }
-                    }),
+                    onChanged: (v) {
+                      AppHaptics.press();
+                      setState(() {
+                        _overrideOn = v;
+                        if (!v) {
+                          ref
+                              .read(semesterFormProvider.notifier)
+                              .setCurrentWeekOverride(null);
+                        } else {
+                          // 默认使用计算出的当前周，而非最后一周
+                          final computedWeek = computeCurrentWeek(
+                              semester.startDate, DateTime.now());
+                          final defaultWeek =
+                              clampWeek(computedWeek, semester.totalWeeks);
+                          ref
+                              .read(semesterFormProvider.notifier)
+                              .setCurrentWeekOverride(
+                                  semester.currentWeekOverride ?? defaultWeek);
+                        }
+                      });
+                    },
                   ),
                   if (_overrideOn)
                     _Stepper(
@@ -334,7 +344,10 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
               SwitchListTile(
                 title: const Text('保存后设为当前学期'),
                 value: _activate,
-                onChanged: (v) => setState(() => _activate = v),
+                onChanged: (v) {
+                  AppHaptics.press();
+                  setState(() => _activate = v);
+                },
               ),
             const SizedBox(height: 8),
             SizedBox(
@@ -375,8 +388,10 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
   Future<void> _submit(Future<void> Function() action, {String verb = '保存'}) async {
     try {
       await action();
+      AppHaptics.success();
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
+      AppHaptics.error();
       if (mounted) showMessage(context, '${verb}失败：$e');
     }
   }
@@ -433,12 +448,22 @@ class _Stepper extends StatelessWidget {
         children: [
           IconButton(
             icon: const Icon(Icons.remove_circle_outline),
-            onPressed: value > min ? () => onChanged(value - 1) : null,
+            onPressed: value > min
+                ? () {
+                    AppHaptics.tick();
+                    onChanged(value - 1);
+                  }
+                : null,
           ),
           Text('$value', style: Theme.of(context).textTheme.titleMedium),
           IconButton(
             icon: const Icon(Icons.add_circle_outline),
-            onPressed: value < max ? () => onChanged(value + 1) : null,
+            onPressed: value < max
+                ? () {
+                    AppHaptics.tick();
+                    onChanged(value + 1);
+                  }
+                : null,
           ),
         ],
       );

@@ -9,6 +9,7 @@ import 'package:recess/core/models/semester.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
+import 'package:recess/features/schedule/domain/week_ruler_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
@@ -82,13 +83,21 @@ void main() {
   Future<void> viewNinthWeek(WidgetTester tester) async {
     await tester.tap(find.byKey(const Key('schedule-week-menu')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('跳转到第几周'));
+    await tester.tap(find.text('跳到第几周'));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(of: find.byType(BottomSheet), matching: find.text('9')),
-    );
+    final bar = find.byKey(const Key('week-ruler-bar'));
+    expect(bar, findsOneWidget);
+    final rect = tester.getRect(bar);
+    final x = rect.left +
+        rulerWeekToX(
+          week: 9.0,
+          totalWeeks: 18,
+          width: rect.width,
+        );
+    await tester.tapAt(Offset(x, rect.center.dy));
     await tester.pumpAndSettle();
-    expect(find.text('第 9 周   当前为第 12 周'), findsOneWidget);
+    expect(find.text('第 9 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
   }
 
   Future<void> openManagement(WidgetTester tester) async {
@@ -214,7 +223,8 @@ void main() {
         await tester.tap(find.text('保存'));
         await waitForSheetClosed(tester);
         await returnToSchedule(tester);
-        expect(find.text('第 9 周   当前为第 12 周'), findsOneWidget);
+        expect(find.text('第 9 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
         final semesters =
             await container.read(semesterRepositoryProvider).getSemesters();
         expect(
@@ -246,7 +256,8 @@ void main() {
           .read(semesterMutationsProvider)
           .save(active!, activate: true);
       await returnToSchedule(tester);
-      expect(find.text('第 9 周   当前为第 12 周'), findsOneWidget);
+      expect(find.text('第 9 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
       expect(
         (await container.read(semesterRepositoryProvider).getActiveSemester())!
             .id,
@@ -282,7 +293,8 @@ void main() {
       Navigator.of(tester.element(find.byType(SemesterEditSheet))).pop();
       await tester.pumpAndSettle();
       await returnToSchedule(tester);
-      expect(find.text('第 9 周   当前为第 12 周'), findsOneWidget);
+      expect(find.text('第 9 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

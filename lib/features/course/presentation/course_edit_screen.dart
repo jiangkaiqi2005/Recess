@@ -3,10 +3,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:recess/core/constants/app_constants.dart';
+import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/course_platform.dart';
+import 'package:recess/core/motion/app_motion.dart';
+import 'package:recess/core/motion/page_morph.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/load_failed_view.dart';
+import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/features/course/application/course_form_provider.dart';
 import 'package:recess/features/course/application/course_platforms_provider.dart';
 import 'package:recess/features/course/domain/unsaved_course_changes.dart';
@@ -124,6 +128,7 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
   Future<void> _save(BuildContext context) async {
     final course = ref.read(courseFormProvider);
     if (course.name.trim().isEmpty) {
+      AppHaptics.error();
       showMessage(context, '请填写课程名称');
       return;
     }
@@ -136,13 +141,31 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
       if (!context.mounted) return;
       switch (result) {
         case null:
+          AppHaptics.error();
           showMessage(context, '请至少选择一周，否则课程不会显示');
         case false:
+          AppHaptics.error();
           showMessage(context, '请先在「学期管理」中创建学期');
         case true:
+          AppHaptics.success();
+          final isCopy = widget.courseId?.startsWith('copy:') ?? false;
+          final isEdit =
+              widget.courseId != null && widget.courseId!.isNotEmpty && !isCopy;
+          final initial = _initialCourse;
+          if (isEdit &&
+              initial != null &&
+              didCourseSlotChange(
+                initial: initial,
+                saved: course,
+                fullWeek: isFullWeekCourseEdit(widget.courseId),
+              )) {
+            // 编辑已存在课程且变更了星期/节次/周次：旧网格位置已过期，退出走 0.92 淡出。
+            PageMorphCoordinator.invalidateCurrentReturnTarget(context);
+          }
           context.pop();
       }
     } catch (e) {
+      AppHaptics.error();
       if (context.mounted) showMessage(context, '保存失败：$e');
     }
   }
@@ -268,8 +291,14 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
       } else {
         await ref.read(courseRepositoryProvider).delete(id);
       }
-      if (context.mounted) context.pop();
+      AppHaptics.success();
+      if (context.mounted) {
+        // 课程已删除，下层 Drift 流尚未必完成重建，显式失效返回落点走 0.92 淡出。
+        PageMorphCoordinator.invalidateCurrentReturnTarget(context);
+        context.pop();
+      }
     } catch (e) {
+      AppHaptics.error();
       if (context.mounted) showMessage(context, '删除失败：$e');
     }
   }
@@ -323,8 +352,10 @@ class _DaySelector extends ConsumerWidget {
         return ChoiceChip(
           label: Text('周${AppConstants.weekdayLabels[i]}'),
           selected: dayOfWeek == day,
-          onSelected: (_) =>
-              ref.read(courseFormProvider.notifier).setDayOfWeek(day),
+          onSelected: (_) {
+            AppHaptics.tick();
+            ref.read(courseFormProvider.notifier).setDayOfWeek(day);
+          },
         );
       }),
     );
@@ -347,8 +378,10 @@ class _SectionSelector extends ConsumerWidget {
             label: '起始',
             value: startSection,
             sectionTimes: sectionTimes,
-            onChanged: (v) =>
-                ref.read(courseFormProvider.notifier).setStartSection(v!),
+            onChanged: (v) {
+              AppHaptics.tick();
+              ref.read(courseFormProvider.notifier).setStartSection(v!);
+            },
           ),
         ),
         const SizedBox(width: 12),
@@ -357,8 +390,10 @@ class _SectionSelector extends ConsumerWidget {
             label: '结束',
             value: endSection,
             sectionTimes: sectionTimes,
-            onChanged: (v) =>
-                ref.read(courseFormProvider.notifier).setEndSection(v!),
+            onChanged: (v) {
+              AppHaptics.tick();
+              ref.read(courseFormProvider.notifier).setEndSection(v!);
+            },
           ),
         ),
       ],
@@ -366,11 +401,76 @@ class _SectionSelector extends ConsumerWidget {
   }
 }
 
-class _WeeksSelector extends ConsumerWidget {
+/// 上课周次选择器：保留逐周点击，同时支持横向滑动或长按拖动连续涂抹勾选/取消，
+/// 每划过一周触发细腻的刻度震动。
+class _WeeksSelector extends ConsumerStatefulWidget {
   const _WeeksSelector();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_WeeksSelector> createState() => _WeeksSelectorState();
+}
+
+class _WeeksSelectorState extends ConsumerState<_WeeksSelector> {
+  final Map<int, GlobalKey> _chipKeys = <int, GlobalKey>{};
+  Offset? _pointerDownPos;
+  bool? _paintSelected;
+  int? _lastPaintedWeek;
+
+  GlobalKey _keyFor(int week) => _chipKeys.putIfAbsent(week, () => GlobalKey());
+
+  int? _hitWeek(Offset globalPosition) {
+    for (final entry in _chipKeys.entries) {
+      final box =
+          entry.value.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) continue;
+      final rect = (box.localToGlobal(Offset.zero) & box.size).inflate(2);
+      if (rect.contains(globalPosition)) return entry.key;
+    }
+    return null;
+  }
+
+  void _startPaint(Offset globalPosition, {Offset? initialDownPos}) {
+    final anchor = initialDownPos ?? globalPosition;
+    final week = _hitWeek(anchor) ?? _hitWeek(globalPosition);
+    if (week == null) return;
+    final current = ref.read(courseFormProvider).weeks;
+    _paintSelected = !current.contains(week);
+    _lastPaintedWeek = null;
+    _applyPaint(week);
+    if (initialDownPos != null) {
+      _updatePaint(globalPosition);
+    }
+  }
+
+  void _updatePaint(Offset globalPosition) {
+    final week = _hitWeek(globalPosition);
+    if (week == null) return;
+    if (_paintSelected == null) {
+      _startPaint(globalPosition);
+      return;
+    }
+    _applyPaint(week);
+  }
+
+  void _applyPaint(int week) {
+    if (week == _lastPaintedWeek) return;
+    _lastPaintedWeek = week;
+    final target = _paintSelected;
+    if (target == null) return;
+    final hasWeek = ref.read(courseFormProvider).weeks.contains(week);
+    if (hasWeek != target) {
+      AppHaptics.tick();
+      ref.read(courseFormProvider.notifier).toggleWeek(week);
+    }
+  }
+
+  void _endPaint() {
+    _paintSelected = null;
+    _lastPaintedWeek = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final weeks = ref.watch(courseFormProvider.select((c) => c.weeks));
     final totalWeeks = ref.watch(
       activeSemesterProvider.select(
@@ -380,8 +480,13 @@ class _WeeksSelector extends ConsumerWidget {
     final theme = Theme.of(context);
     final weekSet = weeks.toSet();
     final form = ref.read(courseFormProvider.notifier);
-    Widget action(String label, VoidCallback onPressed) =>
-        TextButton(onPressed: onPressed, child: Text(label));
+    Widget action(String label, VoidCallback onPressed) => TextButton(
+          onPressed: () {
+            AppHaptics.tick();
+            onPressed();
+          },
+          child: Text(label),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -399,21 +504,63 @@ class _WeeksSelector extends ConsumerWidget {
         ),
         Row(
           children: [
+            Text(
+              '滑动可连续勾选',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
             const Spacer(),
             Text('已选 ${weeks.length} 周', style: theme.textTheme.labelSmall),
           ],
         ),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: List.generate(totalWeeks, (i) {
-            final w = i + 1;
-            return FilterChip(
-              label: Text('$w'),
-              selected: weekSet.contains(w),
-              onSelected: (_) => form.toggleWeek(w),
-            );
-          }),
+        const SizedBox(height: 4),
+        Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (e) {
+            if (!mounted) return;
+            _pointerDownPos = e.position;
+          },
+          onPointerUp: (_) {
+            if (!mounted) return;
+            _pointerDownPos = null;
+          },
+          onPointerCancel: (_) {
+            if (!mounted) return;
+            _pointerDownPos = null;
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragStart: (d) =>
+                _startPaint(d.globalPosition, initialDownPos: _pointerDownPos),
+            onHorizontalDragUpdate: (d) => _updatePaint(d.globalPosition),
+            onHorizontalDragEnd: (_) => _endPaint(),
+            onHorizontalDragCancel: _endPaint,
+            onLongPressStart: (d) =>
+                _startPaint(d.globalPosition, initialDownPos: _pointerDownPos),
+            onLongPressMoveUpdate: (d) => _updatePaint(d.globalPosition),
+            onLongPressEnd: (_) => _endPaint(),
+            onLongPressCancel: _endPaint,
+            child: Wrap(
+              key: const Key('course-edit-weeks-wrap'),
+              spacing: 6,
+              runSpacing: 6,
+              children: List.generate(totalWeeks, (i) {
+                final w = i + 1;
+                return KeyedSubtree(
+                  key: _keyFor(w),
+                  child: FilterChip(
+                    label: Text('$w'),
+                    selected: weekSet.contains(w),
+                    onSelected: (_) {
+                      AppHaptics.tick();
+                      form.toggleWeek(w);
+                    },
+                  ),
+                );
+              }),
+            ),
+          ),
         ),
       ],
     );
@@ -431,31 +578,43 @@ class _ColorSelector extends ConsumerWidget {
     final displayColor = AppConstants.courseDisplayColor(colorValue);
     return Wrap(
       spacing: 10,
+      runSpacing: 10,
       children: AppConstants.coursePalette.map((c) {
         final selected = displayColor == c;
-        return InkWell(
-          onTap: () {
-            ref.read(courseFormProvider.notifier).setColor(c);
-          },
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: Color(AppConstants.courseDisplayColor(
-                c,
-                dark: theme.brightness == Brightness.dark,
-              )),
-              shape: BoxShape.circle,
-              border: selected
-                  ? Border.all(
-                      color: theme.colorScheme.onSurface,
-                      width: 2,
-                    )
-                  : null,
+        return TactilePress(
+          pressedScale: 0.88,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () {
+              AppHaptics.tick();
+              ref.read(courseFormProvider.notifier).setColor(c);
+            },
+            child: SpringValueBuilder(
+              target: selected ? 1.12 : 1.0,
+              spring: AppMotion.pop,
+              builder: (context, scale, child) =>
+                  Transform.scale(scale: scale, child: child),
+              child: Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: Color(AppConstants.courseDisplayColor(
+                    c,
+                    dark: theme.brightness == Brightness.dark,
+                  )),
+                  shape: BoxShape.circle,
+                  border: selected
+                      ? Border.all(
+                          color: theme.colorScheme.onSurface,
+                          width: 2,
+                        )
+                      : null,
+                ),
+                child: selected
+                    ? const Icon(Icons.check, color: Colors.white, size: 18)
+                    : null,
+              ),
             ),
-            child: selected
-                ? const Icon(Icons.check, color: Colors.white, size: 18)
-                : null,
           ),
         );
       }).toList(),
