@@ -144,7 +144,7 @@ void main() {
       findsNothing,
     );
 
-    // 重叠课程点击命中叠在顶层的课程，且点击卡片不震动。
+    // 重叠课程点击命中叠在顶层的课程，且点击卡片触发一次 press 震动。
     final haptics = <String>[];
     AppHaptics.resetForTest();
     AppHaptics.clock = tester.binding.clock.now;
@@ -161,9 +161,10 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('top')).first);
     await tester.pumpAndSettle();
-    expect(haptics, isEmpty);
+    expect(haptics, ['press']);
     expect(find.text('顶层课'), findsWidgets);
     expect(find.text('编辑课程'), findsOneWidget);
+    haptics.clear();
 
     // 关闭弹层后长按触发 grab 并弹出悬浮胶囊快捷菜单，点「编辑课程」进入该课程编辑页。
     Navigator.of(tester.element(find.text('编辑课程'))).pop();
