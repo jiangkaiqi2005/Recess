@@ -238,8 +238,12 @@ PageMorphFrame computePageMorphExitFrame({
   }
   final pageContentOpacity = morphSegment(c, 0.15, 0.55);
   final anchorContentOpacity = 1.0 - morphSegment(c, 0.0, 0.22);
+  // 退出时 frac 从 1 递减到 0：首尾阴影均归零（起点接续静止全屏零阴影，落点归零避免 Overlay 摘除时单帧跳变），中段保留抬升阴影。
   final shadowAlpha = (isDark ? 0.34 : 0.18) *
-      (startRadius < 0.5 ? (1.0 - morphSegment(frac, 0.8, 1.0)) : frac);
+      (startRadius < 0.5
+          ? morphSegment(frac, 0.0, 0.2) *
+              (1.0 - morphSegment(frac, 0.8, 1.0))
+          : frac);
 
   return PageMorphFrame(
     rect: rect,

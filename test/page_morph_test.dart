@@ -190,6 +190,46 @@ void main() {
       expect(goneEnd.overallOpacity, 0.0);
     });
 
+    test('computePageMorphExitFrame：全屏返回首尾阴影归零，中段抬起且落点平滑收敛', () {
+      const target = PageMorphAnchor(
+        rect: Rect.fromLTWH(16, 40, 140, 48),
+        backgroundColor: Color(0xFFF3F6FB),
+        borderRadius: 0,
+      );
+      for (final isDark in [false, true]) {
+        final peakShadow = isDark ? 0.34 : 0.18;
+        PageMorphFrame frameAt(double t, {double startProgress = 1.0}) {
+          return computePageMorphExitFrame(
+            t: t,
+            startProgress: startProgress,
+            startRect: const Rect.fromLTWH(0, 0, 360, 800),
+            startRadius: 0.0,
+            startColor: const Color(0xFFF3F6FB),
+            target: target,
+            screenSize: const Size(360, 800),
+            pageBackgroundColor: const Color(0xFFF3F6FB),
+            isDark: isDark,
+          );
+        }
+
+        // 起点与静止全屏页的零阴影状态连续，终点与底层 AppBar 零阴影完全重合。
+        expect(frameAt(1.0).shadowAlpha, 0.0);
+        expect(frameAt(0.0).shadowAlpha, 0.0);
+        // 中段容器抬升时保留完整投影。
+        expect(frameAt(0.5).shadowAlpha, closeTo(peakShadow, 1e-6));
+        // 落点前最后 20% 区间（t 从 0.2 递减到 0）阴影单调收敛归零，不残留末帧满值阴影。
+        var prev = frameAt(0.2).shadowAlpha;
+        expect(prev, greaterThan(0.0));
+        for (var t = 0.18; t >= -0.001; t -= 0.02) {
+          final next = frameAt(t < 0 ? 0.0 : t).shadowAlpha;
+          expect(next, lessThanOrEqualTo(prev + 1e-9));
+          prev = next;
+        }
+        // 中途打断反向的首帧（frac = 1）仍保持零跳变。
+        expect(frameAt(0.5, startProgress: 0.5).shadowAlpha, 0.0);
+      }
+    });
+
     test('computePredictiveBackFrame：随手势缩放到 0.90 并出现 28 dp 圆角', () {
       final f0 = computePredictiveBackFrame(
         progress: 0.0,
@@ -579,6 +619,7 @@ void main() {
       expect(endFrame.rect, returnAnchor.rect);
       expect(endFrame.pageContentOpacity, 0.0);
       expect(endFrame.anchorContentOpacity, 1.0);
+      expect(endFrame.shadowAlpha, 0.0);
       expectAppBarBgColor(endFrame.containerColor);
 
       await tester.binding.handlePopRoute();
