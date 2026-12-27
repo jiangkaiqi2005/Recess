@@ -32,7 +32,7 @@ import 'course_search_delegate.dart';
 import 'schedule_bottom_bar.dart';
 import 'week_view.dart';
 
-/// 课程表主页：连续滚页标题 + 右侧搜索设置胶囊 + 悬浮底栏（含原地伸展周标尺与 `+`）
+/// 课程表主页：连续滚页标题（菜单含添加/导入与跳周） + 右侧搜索设置胶囊 + 悬浮双段底栏（含原地伸展周标尺）
 /// + 可左右滑动的周视图（无缝整周放大到单日视图）。
 class ScheduleScreen extends ConsumerStatefulWidget {
   const ScheduleScreen({super.key, this.now, this.dockIndicatorProgress});
@@ -1314,7 +1314,7 @@ class _PageDrivenWeekTitle extends StatelessWidget {
   }
 }
 
-/// 顶栏右侧 44 dp 高胶囊，容纳搜索与设置两个图标（静默打开页面）。
+/// 顶栏右侧 44 dp 高胶囊，容纳搜索（静默打开）与设置（触发 press 打开）两个图标。
 class _TopActionsCapsule extends StatelessWidget {
   final GlobalKey settingsKey;
   final VoidCallback onSearch;

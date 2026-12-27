@@ -21,7 +21,7 @@ class GlassPillMenuItem<T> {
   final bool destructive;
   final bool highlighted;
 
-  /// 可选的彩色图标圆片底色（如 `+` 菜单的三项快捷入口）。
+  /// 可选的彩色图标圆片底色（如标题菜单的添加/导入快捷入口）。
   final Color? iconBadgeColor;
 
   /// 是否由该胶囊原地直接长成新页面（为 true 时选中后立即交棒给页面生长转场，
@@ -146,7 +146,7 @@ Widget buildGlassPillContent<T>(
   );
 }
 
-/// 从选中的胶囊矩形构造页面生长转场起点锚点（供 `+` 菜单与课程卡片长按菜单共用）。
+/// 从选中的胶囊矩形构造页面生长转场起点锚点（供标题菜单与课程卡片长按菜单等入口共用）。
 PageMorphAnchor buildGlassPillMorphAnchor<T>({
   required Rect pillRect,
   required GlassPillMenuItem<T> item,
