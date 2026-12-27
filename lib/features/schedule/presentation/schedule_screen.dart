@@ -174,14 +174,47 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
 
   void _openWebViewImport() => context.push('/import/webview');
 
+  Widget _buildTitleMenuContent({
+    required int selectedWeek,
+    required int totalWeeks,
+    required int? currentWeek,
+    required DateTime? semesterStart,
+    required DateTime now,
+    required String weekSubtitle,
+  }) {
+    return _ScheduleTitleContent(
+      pageController: _pageController,
+      zoomController: _zoomController,
+      fallbackWeek: selectedWeek,
+      totalWeeks: totalWeeks,
+      currentWeek: currentWeek,
+      semesterStart: semesterStart,
+      now: now,
+      weekSubtitle: weekSubtitle,
+    );
+  }
+
   PageMorphAnchor? _resolveTitleMenuAnchor() {
     if (!mounted) return null;
     final rect = resolveVisibleGlobalRect(_titleMenuAnchorKey, context);
     if (rect == null) return null;
+    final theme = Theme.of(context);
+    final semester = ref.read(activeSemesterProvider).valueOrNull;
+    final now = (widget.now ?? DateTime.now)();
     return PageMorphAnchor(
       rect: rect,
-      backgroundColor: glassPillSurfaceColor(Theme.of(context).brightness),
-      borderRadius: rect.shortestSide / 2,
+      backgroundColor:
+          theme.appBarTheme.backgroundColor ?? theme.scaffoldBackgroundColor,
+      borderRadius: 0,
+      contentBuilder: (_) => _buildTitleMenuContent(
+        selectedWeek: ref.read(selectedWeekProvider),
+        totalWeeks: semester?.totalWeeks ?? 18,
+        currentWeek: semester == null ? null : teachingWeekOf(semester, now),
+        semesterStart: semester?.startDate,
+        now: now,
+        weekSubtitle:
+            '${now.month}月${now.day}日 周${AppConstants.weekdayLabels[now.weekday - 1]}',
+      ),
     );
   }
 
@@ -455,10 +488,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                       final isViewingCurrentWeek =
                           currentWeek != null && currentWeek == selectedWeek;
 
-                      Widget buildTitleContent() => _ScheduleTitleContent(
-                            pageController: _pageController,
-                            zoomController: _zoomController,
-                            fallbackWeek: selectedWeek,
+                      Widget buildTitleContent() => _buildTitleMenuContent(
+                            selectedWeek: selectedWeek,
                             totalWeeks: totalWeeks,
                             currentWeek: currentWeek,
                             semesterStart: semester?.startDate,
