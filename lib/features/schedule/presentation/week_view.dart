@@ -432,19 +432,21 @@ class _WeekViewState extends ConsumerState<WeekView> {
       required PageMorphAnchor? Function() resolvePageReturnAnchor,
       required StaticBlurSnapshotController? blurController,
       required VoidCallback onClosed,
-    }) =>
-        showCourseDetailSheet(
-          context,
-          course,
-          sectionTimes,
-          originRect: originRect,
-          originRadius: originRadius,
-          originPreview: originPreview,
-          resolveReturnRect: resolveReturnRect,
-          resolvePageReturnAnchor: resolvePageReturnAnchor,
-          blurController: blurController,
-          onClosed: onClosed,
-        );
+    }) {
+      AppHaptics.press();
+      showCourseDetailSheet(
+        context,
+        course,
+        sectionTimes,
+        originRect: originRect,
+        originRadius: originRadius,
+        originPreview: originPreview,
+        resolveReturnRect: resolveReturnRect,
+        resolvePageReturnAnchor: resolvePageReturnAnchor,
+        blurController: blurController,
+        onClosed: onClosed,
+      );
+    }
 
     GlassPillMenuSession<void>? handleLongPressCourse(
       Course course,
@@ -1114,6 +1116,7 @@ class _AllDayCourseBarState extends State<_AllDayCourseBar> {
     });
     final registry = ScheduleAnchorScope.maybeOf(context);
     final courseId = widget.course.id;
+    AppHaptics.press();
     showFullWeekCourseDetailSheet(
       context,
       widget.course,

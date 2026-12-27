@@ -192,6 +192,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
   }
 
   void _openSettings() {
+    AppHaptics.press();
     final anchor = _resolveSettingsAnchor();
     if (anchor != null) {
       PageMorphCoordinator.stage(

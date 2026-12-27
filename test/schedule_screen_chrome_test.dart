@@ -233,12 +233,12 @@ void main() {
     expect(todayLabel.style?.color, scheme.onSurfaceVariant);
     expect(calIcon.onFilledColor, scheme.onPrimary);
 
-    // 点击设置静默打开页面。
+    // 点击设置触发 press 震动并打开页面。
     haptics.clear();
     await tester.tap(settingsFinder);
     await tester.pumpAndSettle();
     expect(pushed, ['/settings']);
-    expect(haptics, isEmpty);
+    expect(haptics, ['press']);
     expect(tester.takeException(), isNull);
   });
 

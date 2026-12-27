@@ -183,7 +183,10 @@ class SettingsScreen extends ConsumerWidget {
             onTap:
                 appUpdate.isBusy
                     ? null
-                    : () => _checkForUpdates(context, ref, appUpdate),
+                    : () {
+                        AppHaptics.press();
+                        _checkForUpdates(context, ref, appUpdate);
+                      },
           ),
           const Divider(height: 1),
 
@@ -213,7 +216,10 @@ class SettingsScreen extends ConsumerWidget {
       title: Text(title),
       subtitle: Text(subtitle),
       trailing: const Icon(Icons.chevron_right),
-      onTap: onTap,
+      onTap: () {
+        AppHaptics.press();
+        onTap();
+      },
     );
   }
 
