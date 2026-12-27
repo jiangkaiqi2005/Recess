@@ -1,33 +1,16 @@
-import 'dart:math' as math;
-
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/motion/app_motion.dart';
-import 'package:recess/core/motion/page_morph.dart';
 import 'package:recess/core/theme/app_theme.dart';
-import 'package:recess/core/widgets/glass_pill_menu.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/schedule/domain/today_zoom_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_zoom_controller.dart';
 import 'package:recess/features/schedule/presentation/week_ruler_overlay.dart';
 
-/// `+` 悬浮菜单条目。
-enum ScheduleAddAction {
-  manualAdd,
-  webviewImport,
-  fileImport,
-}
-
-/// `+` 菜单选择后的启动信息：动作类型及可选的页面生长转场配置（选中胶囊进、`+` 圆形按钮出）。
-typedef ScheduleAddActionHandler = void Function(
-  ScheduleAddAction action,
-  PageMorphSpec? morphSpec,
-);
-
-/// 课表页底部悬浮导航与 `+` 快捷操作组（对应规格 §4.1、§4.2、§4.3）。
+/// 课表页底部悬浮双段胶囊导航（对应规格 §4.1、§4.2、§4.3）。
 ///
 /// - 占位高度严格保持 `barBodyHeight + safeBottom` 不变，周标尺伸展时绝不触发课表网格重排；
 /// - 选中指示器直接绑定 [zoomController] 的同一 `zoom` 连续源（任意帧误差为 0%）；
@@ -47,7 +30,6 @@ class ScheduleBottomBar extends StatefulWidget {
   final VoidCallback onBlockedNoCurrentWeek;
   final void Function(int page) onJumpToPageSilently;
   final VoidCallback onPrepareOpenRuler;
-  final ScheduleAddActionHandler onAddAction;
 
   const ScheduleBottomBar({
     super.key,
@@ -64,7 +46,6 @@ class ScheduleBottomBar extends StatefulWidget {
     required this.onBlockedNoCurrentWeek,
     required this.onJumpToPageSilently,
     required this.onPrepareOpenRuler,
-    required this.onAddAction,
   });
 
   /// 胶囊固定尺寸（不含系统底部安全区）。
@@ -72,8 +53,6 @@ class ScheduleBottomBar extends StatefulWidget {
   static const double dockHeight = 56.0;
   static const double segmentWidth = 92.0;
   static const double segmentHeight = 48.0;
-  static const double plusSize = 56.0;
-  static const double plusGap = 10.0;
   static const double bottomMargin = 8.0;
   static const double topFadePadding = 12.0;
 
@@ -88,8 +67,6 @@ class ScheduleBottomBar extends StatefulWidget {
 class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
   final PressScaleController _schedulePressController = PressScaleController();
   final PressScaleController _todayPressController = PressScaleController();
-  final GlobalKey _plusButtonKey = GlobalKey();
-  Rect? _lastSelectedPillRect;
 
   bool _schedulePressed = false;
   bool _todayPressed = false;
@@ -444,9 +421,6 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: ScheduleBottomBar.plusGap),
-                    // 56 dp 圆形主色 `+` 按钮
-                    _buildPlusButton(context, isDark),
                   ],
                 ),
               ),
@@ -577,151 +551,6 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
                 labelStyle: labelStyle,
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  static const List<GlassPillMenuItem<ScheduleAddAction>> _plusMenuItems = [
-    GlassPillMenuItem(
-      value: ScheduleAddAction.fileImport,
-      icon: Icons.file_upload_outlined,
-      label: '文件导入',
-      iconBadgeColor: Color(0xFFD97706),
-      growsIntoPage: true,
-    ),
-    GlassPillMenuItem(
-      value: ScheduleAddAction.webviewImport,
-      icon: Icons.school_outlined,
-      label: '教务系统导入',
-      iconBadgeColor: Color(0xFF1F9D76),
-    ),
-    GlassPillMenuItem(
-      value: ScheduleAddAction.manualAdd,
-      icon: Icons.edit_outlined,
-      label: '手动添加',
-      iconBadgeColor: Color(0xFF3568D4),
-      growsIntoPage: true,
-    ),
-  ];
-
-  PageMorphAnchor? _resolvePlusReturnAnchor() {
-    if (!mounted) return null;
-    final rect = resolveVisibleGlobalRect(_plusButtonKey, context);
-    if (rect == null) return null;
-    final scheme = Theme.of(context).colorScheme;
-    return PageMorphAnchor(
-      rect: rect,
-      backgroundColor: scheme.primary,
-      borderRadius: rect.shortestSide / 2,
-      centerContent: true,
-      contentBuilder: (_) =>
-          Icon(Icons.add_rounded, size: 26, color: scheme.onPrimary),
-    );
-  }
-
-  Widget _buildPlusButton(BuildContext context, bool isDark) {
-    final scheme = Theme.of(context).colorScheme;
-    final neutralBg =
-        isDark ? const Color(0xFF283244) : const Color(0xFFE5ECF6);
-    final neutralFg = scheme.onSurface;
-
-    Widget buildCircle({
-      required Color bg,
-      required Color fg,
-      required double rotationRadians,
-      required bool showShadow,
-    }) {
-      return Container(
-        width: ScheduleBottomBar.plusSize,
-        height: ScheduleBottomBar.plusSize,
-        decoration: BoxDecoration(
-          color: bg,
-          shape: BoxShape.circle,
-          boxShadow: showShadow
-              ? [
-                  BoxShadow(
-                    color: scheme.primary
-                        .withValues(alpha: isDark ? 0.34 : 0.28),
-                    blurRadius: 16,
-                    offset: const Offset(0, 6),
-                  ),
-                ]
-              : [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.32 : 0.12),
-                    blurRadius: 14,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-        ),
-        alignment: Alignment.center,
-        child: Transform.rotate(
-          angle: rotationRadians,
-          child: Icon(Icons.add_rounded, size: 26, color: fg),
-        ),
-      );
-    }
-
-    return KeyedSubtree(
-      key: _plusButtonKey,
-      child: GlassPillMenuTrigger<ScheduleAddAction>(
-        key: const Key('schedule-dock-plus'),
-        tooltip: '添加课程',
-        preferredHorizontalAlignment: Alignment.topRight,
-        preferUpward: true,
-        pressedScale: 0.96,
-        onSelectedRect: (rect) => _lastSelectedPillRect = rect,
-        onSelected: (action) {
-          final pillRect = _lastSelectedPillRect;
-          _lastSelectedPillRect = null;
-          // 含 WebView 的「教务系统导入」不参与页面生长，保持平台默认转场。
-          if (action == ScheduleAddAction.webviewImport ||
-              pillRect == null ||
-              pillRect.isEmpty) {
-            widget.onAddAction(action, null);
-            return;
-          }
-          final item = _plusMenuItems.firstWhere((e) => e.value == action);
-          final spec = PageMorphSpec(
-            origin: buildGlassPillMorphAnchor(
-              pillRect: pillRect,
-              item: item,
-              brightness: Theme.of(context).brightness,
-            ),
-            resolveReturnTarget: _resolvePlusReturnAnchor,
-          );
-          widget.onAddAction(action, spec);
-        },
-        itemBuilder: (_) => _plusMenuItems,
-        floatingAnchorBuilder: (context, progress) {
-          final clamped = progress.clamp(0.0, 1.0);
-          final bg = Color.lerp(scheme.primary, neutralBg, clamped)!;
-          final fg = Color.lerp(scheme.onPrimary, neutralFg, clamped)!;
-          return Semantics(
-            button: true,
-            label: '关闭添加菜单',
-            child: KeyedSubtree(
-              key: const Key('schedule-dock-plus-floating'),
-              child: buildCircle(
-                bg: bg,
-                fg: fg,
-                // 旋转使用真实弹簧进度（含 pop 轻微弹性），颜色严格夹在 [0, 1]。
-                rotationRadians: progress * (math.pi / 4),
-                showShadow: clamped < 0.5,
-              ),
-            ),
-          );
-        },
-        builder: (context, isOpen) => Semantics(
-          button: true,
-          label: '添加课程',
-          child: buildCircle(
-            bg: scheme.primary,
-            fg: scheme.onPrimary,
-            rotationRadians: 0.0,
-            showShadow: true,
           ),
         ),
       ),

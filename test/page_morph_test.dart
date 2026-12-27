@@ -479,16 +479,37 @@ void main() {
       return decoded == true;
     }
 
-    testWidgets('+ 菜单「手动添加」与「文件导入」从胶囊长出、缩回 + 按钮，且 SnapshotWidget 动时开静时关',
+    testWidgets('标题菜单「手动添加」与「文件导入」从胶囊长出、缩回标题菜单，且 SnapshotWidget 动时开静时关',
         (tester) async {
       await tester.runAsync(() => seed());
       final app = await pumpApp(tester);
 
-      final plusRect =
-          tester.getRect(find.byKey(const Key('schedule-dock-plus')));
+      final titleMenuRect =
+          tester.getRect(find.byKey(const Key('schedule-week-menu')));
+      final realTitle = find.descendant(
+        of: find.byKey(const Key('schedule-week-menu'), skipOffstage: false),
+        matching: find.byKey(const Key('schedule-week-title-text'), skipOffstage: false),
+        skipOffstage: false,
+      );
+      final titleTextRectBefore = tester.getRect(realTitle);
+      final scheduleAppBar = find.ancestor(
+        of: find.byKey(const Key('schedule-week-menu'), skipOffstage: false),
+        matching: find.byType(AppBar, skipOffstage: false),
+      );
+      final appBarBg = tester
+          .widget<Material>(
+            find.descendant(of: scheduleAppBar, matching: find.byType(Material)).first,
+          )
+          .color!;
+      void expectAppBarBgColor(Color color) {
+        expect(color.a, closeTo(appBarBg.a, 0.002));
+        expect(color.r, closeTo(appBarBg.r, 0.002));
+        expect(color.g, closeTo(appBarBg.g, 0.002));
+        expect(color.b, closeTo(appBarBg.b, 0.002));
+      }
 
-      // 1. + -> 手动添加 -> /course/edit
-      await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+      // 1. 标题菜单 -> 手动添加 -> /course/edit
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
       await tester.pumpAndSettle();
       final pillRect = tester.getRect(
         find.ancestor(
@@ -498,7 +519,7 @@ void main() {
       );
 
       await tester.tap(find.text('手动添加'));
-      // 等待其他胶囊收起后 /course/edit 路由推入。
+      // 起页项 0 ms 交棒推入 /course/edit。
       for (var i = 0; i < 20 && app.pushed.whereType<MorphPageRoute<void>>().isEmpty; i++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
@@ -524,14 +545,41 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
       expect(find.text('添加课程'), findsOneWidget);
 
-      // 返回时缩回 + 圆形按钮。
+      // 返回时缩回左上角标题菜单触发器（「第 N 周」标题区域）。
       final returnAnchor = typed.spec.resolveReturnTarget();
       expect(returnAnchor, isNotNull);
       expect(
-        (returnAnchor!.rect.center - plusRect.center).distance,
+        (returnAnchor!.rect.center - titleMenuRect.center).distance,
         lessThan(2.0),
       );
-      expect(returnAnchor.centerContent, isTrue);
+      expect(returnAnchor.rect.width, closeTo(titleMenuRect.width, 0.5));
+      expect(returnAnchor.rect.height, closeTo(titleMenuRect.height, 0.5));
+      // 落点贴合纯文字标题块：无胶囊圆角、背景与真实 AppBar 完全一致且带真实标题内容。
+      expect(returnAnchor.borderRadius, 0.0);
+      expect(returnAnchor.centerContent, isFalse);
+      expect(returnAnchor.contentBuilder, isNotNull);
+      expectAppBarBgColor(returnAnchor.backgroundColor);
+      expectAppBarBgColor(
+        Theme.of(tester.element(scheduleAppBar)).scaffoldBackgroundColor,
+      );
+
+      // 纯几何终帧（t=0）：容器缩回锚点矩形，页面内容已全淡出，标题锚点内容完全不透明。
+      final endFrame = computePageMorphExitFrame(
+        t: 0.0,
+        startProgress: 1.0,
+        startRect: Offset.zero & const Size(360, 800),
+        startRadius: 0.0,
+        startColor: returnAnchor.backgroundColor,
+        target: returnAnchor,
+        screenSize: const Size(360, 800),
+        pageBackgroundColor:
+            Theme.of(tester.element(scheduleAppBar)).scaffoldBackgroundColor,
+        isDark: false,
+      );
+      expect(endFrame.rect, returnAnchor.rect);
+      expect(endFrame.pageContentOpacity, 0.0);
+      expect(endFrame.anchorContentOpacity, 1.0);
+      expectAppBarBgColor(endFrame.containerColor);
 
       await tester.binding.handlePopRoute();
       await tester.pump(const Duration(milliseconds: 16));
@@ -539,34 +587,121 @@ void main() {
         find.byKey(const Key('page-morph-snapshot')),
       );
       expect(snapshotClosing.controller.allowSnapshotting, isTrue);
+
+      // 退出中段：容器从全屏持续缩向标题菜单。
+      final closingStartRect =
+          tester.getRect(find.byKey(const Key('page-morph-container')));
+      await tester.pump(const Duration(milliseconds: 64));
+      final closingMidRect =
+          tester.getRect(find.byKey(const Key('page-morph-container')));
+      expect(closingMidRect.width, lessThan(closingStartRect.width));
+      expect(closingMidRect.width, lessThan(350.0));
+      expect(
+        (closingMidRect.center - titleMenuRect.center).distance,
+        lessThan((closingStartRect.center - titleMenuRect.center).distance),
+      );
+
+      // 退出末段逐帧（8 ms 步长）验证：渲染的是真实标题内容而非空白菜单胶囊块，
+      // 容器底色始终等于 AppBar 背景，且锚点标题高不透明度时与底层真实标题 1:1 重合。
+      final morphContainer = find.byKey(const Key('page-morph-container'));
+      var sawAnchorContent = false;
+      var highOpacityFrames = 0;
+      var minCenterDistance = double.infinity;
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 8));
+        if (morphContainer.evaluate().isEmpty) break;
+        final morphTitle = find.descendant(
+          of: morphContainer,
+          matching: find.byKey(const Key('schedule-week-title-text')),
+        );
+        if (morphTitle.evaluate().isEmpty) continue;
+        sawAnchorContent = true;
+
+        final containerFill = tester.widget<ColoredBox>(
+          find.descendant(of: morphContainer, matching: find.byType(ColoredBox)).first,
+        );
+        expectAppBarBgColor(containerFill.color);
+
+        final anchorOpacity = tester
+            .widget<Opacity>(
+              find.ancestor(of: morphTitle, matching: find.byType(Opacity)).first,
+            )
+            .opacity;
+        if (anchorOpacity > 0.9) {
+          highOpacityFrames++;
+          final distance =
+              (tester.getRect(morphTitle).center - tester.getRect(realTitle).center)
+                  .distance;
+          if (distance < minCenterDistance) minCenterDistance = distance;
+        }
+      }
+
+      expect(sawAnchorContent, isTrue, reason: '退出末段必须渲染标题锚点内容，不得只剩空白底色块');
+      expect(highOpacityFrames, greaterThan(0), reason: '必须覆盖到锚点标题高不透明度帧');
+      expect(
+        minCenterDistance,
+        lessThan(1.0),
+        reason: '退出末段锚点标题必须与底层真实标题位置 1:1 对齐（实测最近 $minCenterDistance dp）',
+      );
+
       await tester.pumpAndSettle();
       expect(find.text('添加课程'), findsNothing);
+      expect(find.text('第 2 周'), findsOneWidget);
+      expect(
+        (tester.getRect(realTitle).topLeft - titleTextRectBefore.topLeft).distance,
+        lessThan(0.1),
+      );
 
-      // 2. + -> 文件导入 -> /import 同样走 MorphPageRoute 并缩回 +。
-      await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+      // 2. 标题菜单 -> 文件导入 -> /import 同样走 MorphPageRoute 并缩回标题菜单。
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
       await tester.pumpAndSettle();
+      final filePillRect = tester.getRect(
+        find.ancestor(
+          of: find.text('文件导入'),
+          matching: find.byType(Container),
+        ).first,
+      );
       await tester.tap(find.text('文件导入'));
       await tester.pumpAndSettle();
       expect(app.pushed.last, isA<MorphPageRoute<void>>());
+      final fileRoute = app.pushed.last as MorphPageRoute<void>;
+      expect(
+        (fileRoute.spec.origin.rect.center - filePillRect.center).distance,
+        lessThan(4.0),
+      );
+      final fileReturn = fileRoute.spec.resolveReturnTarget();
+      expect(fileReturn, isNotNull);
+      expect(
+        (fileReturn!.rect.center - titleMenuRect.center).distance,
+        lessThan(2.0),
+      );
+      expect(fileReturn.contentBuilder, isNotNull);
+      expect(fileReturn.borderRadius, 0.0);
+      expectAppBarBgColor(fileReturn.backgroundColor);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(find.text('第 2 周'), findsOneWidget);
 
-      // 3. + -> 教务系统导入 -> /import/webview 不参与页面生长，保持平台默认 MaterialPage。
-      await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+      // 3. 标题菜单 -> 教务系统导入 -> /import/webview 不参与页面生长，保持平台默认 MaterialPage。
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('教务系统导入'));
       await tester.pumpAndSettle();
       expect(app.pushed.last, isNot(isA<MorphPageRoute<void>>()));
       expect(app.pushed.last.settings, isA<MaterialPage<void>>());
+      expect(find.text('教务导入占位页'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('打开到一半（胶囊进、加号出）按返回键从实时矩形平滑缩向 + 按钮，零跳变',
+    testWidgets('打开到一半（标题胶囊长出）按返回键从实时矩形平滑缩向标题菜单，零跳变',
         (tester) async {
       await tester.runAsync(() => seed());
       final app = await pumpApp(tester);
 
-      await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+      final titleMenuRect =
+          tester.getRect(find.byKey(const Key('schedule-week-menu')));
+
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('手动添加'));
 
@@ -580,13 +715,23 @@ void main() {
       expect(midRect.width, greaterThan(150));
       expect(midRect.width, lessThan(350));
 
-      // 打开途中按返回：紧接下一帧无跳变，并缩回关闭。
+      // 打开途中按返回：紧接下一帧无跳变，并缩向标题菜单。
       await tester.binding.handlePopRoute();
       await tester.pump();
       final afterBack =
           tester.getRect(find.byKey(const Key('page-morph-container')));
       expect((afterBack.width - midRect.width).abs(), lessThan(4.0));
       expect((afterBack.center - midRect.center).distance, lessThan(4.0));
+
+      // 反向退出中段持续朝标题菜单落点收缩。
+      await tester.pump(const Duration(milliseconds: 64));
+      final exitMidRect =
+          tester.getRect(find.byKey(const Key('page-morph-container')));
+      expect(exitMidRect.width, lessThan(afterBack.width));
+      expect(
+        (exitMidRect.center - titleMenuRect.center).distance,
+        lessThan((midRect.center - titleMenuRect.center).distance),
+      );
 
       await tester.pumpAndSettle();
       expect(find.text('添加课程'), findsNothing);
@@ -845,7 +990,7 @@ void main() {
       await tester.runAsync(() => seed());
       await pumpApp(tester);
 
-      await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('手动添加'));
       await tester.pumpAndSettle();
@@ -1250,7 +1395,7 @@ void main() {
     });
 
     testWidgets(
-        'growsIntoPage 交棒起页（+ 菜单与课程卡片长按）：16/32/64 ms 帧 MorphPageRoute 恒定绘制在胶囊菜单层之上，无双影叠加且打断/静止零残留',
+        'growsIntoPage 交棒起页（标题周菜单与课程卡片长按）：16/32/64 ms 帧 MorphPageRoute 恒定绘制在胶囊菜单层之上，无双影叠加且打断/静止零残留',
         (tester) async {
       await tester.runAsync(() => seed());
       await pumpApp(tester);
@@ -1268,8 +1413,8 @@ void main() {
         return children.indexOf(node!);
       }
 
-      // 1. + 菜单 -> 手动添加：首帧即交棒推入 MorphPageRoute，并在 16/32/64 ms 帧校验新页恒定高于胶囊菜单层且底层 + 不双影。
-      await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+      // 1. 标题周菜单 -> 手动添加：首帧即交棒推入 MorphPageRoute，并在 16/32/64 ms 帧校验新页恒定高于胶囊菜单层且底层标题不双影。
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('手动添加'));
       await tester.pump();
@@ -1289,8 +1434,9 @@ void main() {
             greaterThan(menuIdx),
             reason: '生长中的 MorphPageRoute 必须绘制在收起中的胶囊菜单与模糊底图之上',
           );
-          // 底层 + 保持占位直至菜单路由真正摘除，屏幕上仅存在唯一一个 + 图标（无双影叠加）。
-          expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+          // 底层标题保持占位直至菜单浮层真正摘除，屏幕上仅存在一份标题文字（无双影叠加），且全程无加号图标。
+          expect(find.text('第 2 周'), findsOneWidget);
+          expect(find.byIcon(Icons.add_rounded), findsNothing);
         }
       }
       expect(observedCoexistence, isTrue, reason: '应真实覆盖到菜单收尾与新页生长共存的帧');
@@ -1300,11 +1446,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(CourseEditScreen), findsNothing);
       expect(find.byKey(const Key('glass-pill-menu-overlay')), findsNothing);
-      expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+      expect(find.text('第 2 周'), findsOneWidget);
+      expect(find.byIcon(Icons.add_rounded), findsNothing);
       expect(tester.binding.hasScheduledFrame, isFalse);
 
-      // 再次 + -> 手动添加并完全展开静止：菜单静默摘除，不误弹新页。
-      await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+      // 再次标题周菜单 -> 手动添加并完全展开静止：菜单静默摘除，不误弹新页。
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('手动添加'));
       await tester.pumpAndSettle();

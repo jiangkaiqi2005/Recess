@@ -68,6 +68,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
 
   final ScheduleAnchorRegistry _anchorRegistry = ScheduleAnchorRegistry();
   final GlobalKey _settingsButtonKey = GlobalKey();
+  final GlobalKey _titleMenuAnchorKey = GlobalKey();
+  Rect? _lastTitleSelectedPillRect;
   final GlobalKey _menuHostKey = GlobalKey();
 
   ModalRoute<dynamic>? _registeredRoute;
@@ -171,6 +173,50 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
   void _openImport() => context.push('/import');
 
   void _openWebViewImport() => context.push('/import/webview');
+
+  Widget _buildTitleMenuContent({
+    required int selectedWeek,
+    required int totalWeeks,
+    required int? currentWeek,
+    required DateTime? semesterStart,
+    required DateTime now,
+    required String weekSubtitle,
+  }) {
+    return _ScheduleTitleContent(
+      pageController: _pageController,
+      zoomController: _zoomController,
+      fallbackWeek: selectedWeek,
+      totalWeeks: totalWeeks,
+      currentWeek: currentWeek,
+      semesterStart: semesterStart,
+      now: now,
+      weekSubtitle: weekSubtitle,
+    );
+  }
+
+  PageMorphAnchor? _resolveTitleMenuAnchor() {
+    if (!mounted) return null;
+    final rect = resolveVisibleGlobalRect(_titleMenuAnchorKey, context);
+    if (rect == null) return null;
+    final theme = Theme.of(context);
+    final semester = ref.read(activeSemesterProvider).valueOrNull;
+    final now = (widget.now ?? DateTime.now)();
+    return PageMorphAnchor(
+      rect: rect,
+      backgroundColor:
+          theme.appBarTheme.backgroundColor ?? theme.scaffoldBackgroundColor,
+      borderRadius: 0,
+      contentBuilder: (_) => _buildTitleMenuContent(
+        selectedWeek: ref.read(selectedWeekProvider),
+        totalWeeks: semester?.totalWeeks ?? 18,
+        currentWeek: semester == null ? null : teachingWeekOf(semester, now),
+        semesterStart: semester?.startDate,
+        now: now,
+        weekSubtitle:
+            '${now.month}月${now.day}日 周${AppConstants.weekdayLabels[now.weekday - 1]}',
+      ),
+    );
+  }
 
   PageMorphAnchor? _resolveSettingsAnchor() {
     if (!mounted) return null;
@@ -443,10 +489,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                       final isViewingCurrentWeek =
                           currentWeek != null && currentWeek == selectedWeek;
 
-                      Widget buildTitleContent() => _ScheduleTitleContent(
-                            pageController: _pageController,
-                            zoomController: _zoomController,
-                            fallbackWeek: selectedWeek,
+                      Widget buildTitleContent() => _buildTitleMenuContent(
+                            selectedWeek: selectedWeek,
                             totalWeeks: totalWeeks,
                             currentWeek: currentWeek,
                             semesterStart: semester?.startDate,
@@ -454,55 +498,108 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                             weekSubtitle: weekSubtitleText,
                           );
 
-                      return GlassPillMenuTrigger<_TitleMenuAction>(
-                        key: const Key('schedule-week-menu'),
-                        tooltip: '周操作',
-                        preferredHorizontalAlignment: Alignment.topLeft,
-                        preferUpward: false,
-                        onSelected: (action) {
-                          switch (action) {
-                            case _TitleMenuAction.jump:
-                              _openWeekRulerPinned(
-                                selectedWeek: selectedWeek,
-                                totalWeeks: totalWeeks,
-                                currentWeek: currentWeek,
-                                semesterStart: semester?.startDate,
-                                now: now,
-                              );
-                            case _TitleMenuAction.setCurrent:
-                              _setCurrentWeek(selectedWeek);
-                            case _TitleMenuAction.semesterManage:
-                              context.push('/semester');
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          const GlassPillMenuItem(
-                            value: _TitleMenuAction.jump,
-                            icon: Icons.calendar_view_month_outlined,
-                            label: '跳到第几周',
-                          ),
-                          if (!isViewingCurrentWeek)
-                            GlassPillMenuItem(
-                              value: _TitleMenuAction.setCurrent,
-                              icon: Icons.edit_calendar_outlined,
-                              label: '把第 $selectedWeek 周设为当前周',
-                              highlighted: true,
+                      return KeyedSubtree(
+                        key: _titleMenuAnchorKey,
+                        child: GlassPillMenuTrigger<_TitleMenuAction>(
+                          key: const Key('schedule-week-menu'),
+                          tooltip: '周操作',
+                          preferredHorizontalAlignment: Alignment.topLeft,
+                          preferUpward: false,
+                          onSelectedRect: (rect) =>
+                              _lastTitleSelectedPillRect = rect,
+                          onSelected: (action) {
+                            final pillRect = _lastTitleSelectedPillRect;
+                            _lastTitleSelectedPillRect = null;
+                            switch (action) {
+                              case _TitleMenuAction.manualAdd:
+                                // 有胶囊起点时按胶囊锚点生长；无起点则直接 push。
+                                if (pillRect != null && !pillRect.isEmpty) {
+                                  final item = _titleAddMenuItems.firstWhere(
+                                    (e) => e.value == action,
+                                  );
+                                  PageMorphCoordinator.stage(
+                                    path: '/course/edit',
+                                    spec: PageMorphSpec(
+                                      origin: buildGlassPillMorphAnchor(
+                                        pillRect: pillRect,
+                                        item: item,
+                                        brightness:
+                                            Theme.of(context).brightness,
+                                      ),
+                                      resolveReturnTarget:
+                                          _resolveTitleMenuAnchor,
+                                    ),
+                                  );
+                                }
+                                context.push('/course/edit');
+                              case _TitleMenuAction.webviewImport:
+                                // 含 WebView 不参与页面生长，保持平台默认转场。
+                                _openWebViewImport();
+                              case _TitleMenuAction.fileImport:
+                                if (pillRect != null && !pillRect.isEmpty) {
+                                  final item = _titleAddMenuItems.firstWhere(
+                                    (e) => e.value == action,
+                                  );
+                                  PageMorphCoordinator.stage(
+                                    path: '/import',
+                                    spec: PageMorphSpec(
+                                      origin: buildGlassPillMorphAnchor(
+                                        pillRect: pillRect,
+                                        item: item,
+                                        brightness:
+                                            Theme.of(context).brightness,
+                                      ),
+                                      resolveReturnTarget:
+                                          _resolveTitleMenuAnchor,
+                                    ),
+                                  );
+                                }
+                                _openImport();
+                              case _TitleMenuAction.jump:
+                                _openWeekRulerPinned(
+                                  selectedWeek: selectedWeek,
+                                  totalWeeks: totalWeeks,
+                                  currentWeek: currentWeek,
+                                  semesterStart: semester?.startDate,
+                                  now: now,
+                                );
+                              case _TitleMenuAction.setCurrent:
+                                _setCurrentWeek(selectedWeek);
+                              case _TitleMenuAction.semesterManage:
+                                context.push('/semester');
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            ..._titleAddMenuItems,
+                            const GlassPillMenuItem(
+                              value: _TitleMenuAction.jump,
+                              icon: Icons.calendar_view_month_outlined,
+                              label: '跳到第几周',
                             ),
-                          const GlassPillMenuItem(
-                            value: _TitleMenuAction.semesterManage,
-                            icon: Icons.calendar_month_outlined,
-                            label: '学期管理',
+                            if (!isViewingCurrentWeek)
+                              GlassPillMenuItem(
+                                value: _TitleMenuAction.setCurrent,
+                                icon: Icons.edit_calendar_outlined,
+                                label: '把第 $selectedWeek 周设为当前周',
+                                highlighted: true,
+                              ),
+                            const GlassPillMenuItem(
+                              value: _TitleMenuAction.semesterManage,
+                              icon: Icons.calendar_month_outlined,
+                              label: '学期管理',
+                            ),
+                          ],
+                          floatingAnchorBuilder: (context, progress) =>
+                              Semantics(
+                            button: true,
+                            label: '关闭周菜单',
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: buildTitleContent(),
+                            ),
                           ),
-                        ],
-                        floatingAnchorBuilder: (context, progress) => Semantics(
-                          button: true,
-                          label: '关闭周菜单',
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: buildTitleContent(),
-                          ),
+                          builder: (context, isOpen) => buildTitleContent(),
                         ),
-                        builder: (context, isOpen) => buildTitleContent(),
                       );
                     },
                   ),
@@ -553,28 +650,6 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                           _showNoCurrentWeekMessage(semester, now),
                       onJumpToPageSilently: _jumpToPageSilently,
                       onPrepareOpenRuler: _prepareOpenRuler,
-                      onAddAction: (action, morphSpec) {
-                        switch (action) {
-                          case ScheduleAddAction.manualAdd:
-                            if (morphSpec != null) {
-                              PageMorphCoordinator.stage(
-                                path: '/course/edit',
-                                spec: morphSpec,
-                              );
-                            }
-                            context.push('/course/edit');
-                          case ScheduleAddAction.webviewImport:
-                            _openWebViewImport();
-                          case ScheduleAddAction.fileImport:
-                            if (morphSpec != null) {
-                              PageMorphCoordinator.stage(
-                                path: '/import',
-                                spec: morphSpec,
-                              );
-                            }
-                            _openImport();
-                        }
-                      },
                     );
                   },
                 ),
@@ -1487,4 +1562,34 @@ class _SingleOvershootPageSimulation extends Simulation {
       time > _peakTime && _settlePhase.isDone(time - _peakTime);
 }
 
-enum _TitleMenuAction { jump, setCurrent, semesterManage }
+enum _TitleMenuAction {
+  jump,
+  setCurrent,
+  semesterManage,
+  manualAdd,
+  webviewImport,
+  fileImport,
+}
+
+const List<GlassPillMenuItem<_TitleMenuAction>> _titleAddMenuItems = [
+  GlassPillMenuItem(
+    value: _TitleMenuAction.manualAdd,
+    icon: Icons.edit_outlined,
+    label: '手动添加',
+    iconBadgeColor: Color(0xFF3568D4),
+    growsIntoPage: true,
+  ),
+  GlassPillMenuItem(
+    value: _TitleMenuAction.webviewImport,
+    icon: Icons.school_outlined,
+    label: '教务系统导入',
+    iconBadgeColor: Color(0xFF1F9D76),
+  ),
+  GlassPillMenuItem(
+    value: _TitleMenuAction.fileImport,
+    icon: Icons.file_upload_outlined,
+    label: '文件导入',
+    iconBadgeColor: Color(0xFFD97706),
+    growsIntoPage: true,
+  ),
+];

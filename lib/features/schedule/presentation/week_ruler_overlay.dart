@@ -524,7 +524,7 @@ class WeekRulerController extends ChangeNotifier {
 }
 
 /// 周标尺路由级浮层：让悬浮底栏在原地从 `192×56` 伸展为 `(屏宽-32)×96`，
-/// `+` 按钮吸进标尺，上方 16 dp 悬浮跟随气泡；不触动 `Scaffold.bottomNavigationBar` 占位高度。
+/// 底栏双段胶囊原地向两侧伸展为标尺，上方 16 dp 悬浮跟随气泡；不触动 `Scaffold.bottomNavigationBar` 占位高度。
 class WeekRulerOverlay extends StatelessWidget {
   final WeekRulerController controller;
   final int totalWeeks;
@@ -576,9 +576,6 @@ class WeekRulerOverlay extends StatelessWidget {
           }
           controller.updateOverlaySize(screenSize);
 
-          const groupWidth = ScheduleBottomBar.dockWidth +
-              ScheduleBottomBar.plusGap +
-              ScheduleBottomBar.plusSize;
           final rulerLeft = math.min(
             kRulerHorizontalMargin,
             screenSize.width * 0.5,
@@ -589,11 +586,10 @@ class WeekRulerOverlay extends StatelessWidget {
           );
           final rulerWidth = rulerRight - rulerLeft;
           final maxDockLeft = math.max(rulerLeft, screenSize.width - rulerLeft);
-          final dockLeft = ((screenSize.width - groupWidth) * 0.5)
+          final dockLeft = ((screenSize.width - ScheduleBottomBar.dockWidth) * 0.5)
               .clamp(rulerLeft, maxDockLeft)
               .toDouble();
           final dockRight = dockLeft + ScheduleBottomBar.dockWidth;
-          final plusLeft = dockRight + ScheduleBottomBar.plusGap;
           final bottomAnchor = safeBottom + ScheduleBottomBar.bottomMargin;
           final maxCount = weekCourseCounts.isEmpty
               ? 0
@@ -632,8 +628,6 @@ class WeekRulerOverlay extends StatelessWidget {
                   .lerpDouble(ScheduleBottomBar.dockHeight, kRulerHeight, t)!
                   .clamp(ScheduleBottomBar.dockHeight, kRulerHeight + 14.0);
               final contentOut = 1.0 - morphSegment(c, 0.0, 0.30);
-              final plusOpacity = 1.0 - morphSegment(c, 0.08, 0.42);
-              final plusScale = 1.0 - 0.55 * morphSegment(c, 0.0, 0.50);
 
               final lensWeek = controller.lensWeek;
               final lensStrength = controller.lensStrength;
@@ -879,35 +873,6 @@ class WeekRulerOverlay extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // `+` 圆形按钮被吸进标尺（微移 + 缩小淡出）
-                  if (plusOpacity > 0.002)
-                    Positioned(
-                      key: const ValueKey('week-ruler-plus-slot'),
-                      left: ui.lerpDouble(plusLeft, plusLeft + 9.0, c)!,
-                      bottom: bottomAnchor,
-                      width: ScheduleBottomBar.plusSize,
-                      height: ScheduleBottomBar.plusSize,
-                      child: IgnorePointer(
-                        child: Opacity(
-                          opacity: plusOpacity,
-                          child: Transform.scale(
-                            scale: plusScale,
-                            child: DecoratedBox(
-                              key: const Key('week-ruler-absorbed-plus'),
-                              decoration: BoxDecoration(
-                                color: scheme.primary,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                Icons.add_rounded,
-                                size: 26,
-                                color: scheme.onPrimary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                   // 手指上方 16 dp 悬浮气泡（正常显示「第 N 周 / 日期 · K 门课」，上移 140 dp 显示「松手回到第 N 周」）
                   if (bubbleIn > 0.005)
                     Positioned(
