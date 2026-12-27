@@ -159,7 +159,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('新顶栏结构、44 dp 右侧胶囊与悬浮底栏和 + 布局完整且无旧入口/无 BackdropFilter',
+  testWidgets('新顶栏结构、44 dp 右侧胶囊与居中悬浮底栏布局完整且无旧入口/无 BackdropFilter',
       (tester) async {
     final pushed = <String>[];
     await pumpSchedule(tester, withRouter: true, pushedRoutes: pushed);
@@ -189,17 +189,16 @@ void main() {
       lessThan(tester.getCenter(settingsFinder).dx),
     );
 
-    // 悬浮底栏 192×56 + 10 dp 间隔 + 56×56 圆形 +，不含 BackdropFilter。
+    // 悬浮底栏仅保留居中的 192×56 双段胶囊，无加号按钮，不含 BackdropFilter。
     final dock = find.byKey(const Key('schedule-dock-capsule'));
-    final plus = find.byKey(const Key('schedule-dock-plus'));
     expect(dock, findsOneWidget);
-    expect(plus, findsOneWidget);
+    expect(find.byKey(const Key('schedule-dock-plus')), findsNothing);
+    expect(find.byKey(const Key('schedule-dock-plus-floating')), findsNothing);
+    expect(find.byIcon(Icons.add_rounded), findsNothing);
     expect(tester.getSize(dock), const Size(192, 56));
-    expect(tester.getSize(plus), const Size(56, 56));
-    expect(
-      tester.getTopLeft(plus).dx - tester.getTopRight(dock).dx,
-      closeTo(10.0, 0.5),
-    );
+    final barSlotWidth =
+        tester.getSize(find.byKey(const Key('schedule-bottom-bar'))).width;
+    expect(tester.getCenter(dock).dx, closeTo(barSlotWidth * 0.5, 0.5));
     expect(
       find.descendant(
         of: find.byKey(const Key('schedule-bottom-bar')),
@@ -242,53 +241,92 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('点击 + 静默向上展开 3 项带彩色圆片胶囊并旋转成 ×，点 × 关闭',
+  testWidgets('周菜单收纳添加与导入三项并保留原菜单项，胶囊 52 高 8 间距、标题零位移且静默',
       (tester) async {
-    final pushed = <String>[];
-    await pumpSchedule(tester, withRouter: true, pushedRoutes: pushed);
+    await pumpSchedule(tester, withRouter: true, pushedRoutes: []);
+
+    expect(find.byKey(const Key('schedule-dock-plus')), findsNothing);
+    expect(find.byKey(const Key('schedule-dock-plus-floating')), findsNothing);
 
     final titlePos = tester.getTopLeft(find.text('第 3 周'));
     haptics.clear();
 
-    await tester.tap(find.byKey(const Key('schedule-dock-plus')));
+    await tester.tap(find.byKey(const Key('schedule-week-menu')));
     await tester.pumpAndSettle();
 
     expect(haptics, isEmpty);
     expect(find.text('手动添加'), findsOneWidget);
     expect(find.text('教务系统导入'), findsOneWidget);
     expect(find.text('文件导入'), findsOneWidget);
-    // 浮层开关期间标题零位移且不出现返回箭头。
+    expect(find.text('跳到第几周'), findsOneWidget);
+    expect(find.text('学期管理'), findsOneWidget);
+    // 当前周不显示「把第 N 周设为当前周」，共 5 颗胶囊。
+    expect(find.text('把第 3 周设为当前周'), findsNothing);
+    // 浮层开关期间标题零位移、只有一份标题且不出现返回箭头或 ×。
+    expect(find.text('第 3 周'), findsOneWidget);
     expect(tester.getTopLeft(find.text('第 3 周')), titlePos);
     expect(find.byType(BackButton), findsNothing);
+    expect(find.byIcon(Icons.close), findsNothing);
 
-    // + 向上右对齐展开：3 颗胶囊高 52 dp、间隔 8 dp、贴合内容长短不一且共右缘。
-    final plusTop =
-        tester.getTopLeft(find.byKey(const Key('schedule-dock-plus'))).dy;
-    final r0 = tester.getRect(find.byKey(const ValueKey('glass-pill-item-0')));
-    final r1 = tester.getRect(find.byKey(const ValueKey('glass-pill-item-1')));
-    final r2 = tester.getRect(find.byKey(const ValueKey('glass-pill-item-2')));
-    expect(r2.bottom, lessThan(plusTop));
-    expect(r0.height, closeTo(52.0, 0.5));
-    expect(r1.height, closeTo(52.0, 0.5));
-    expect(r2.height, closeTo(52.0, 0.5));
-    expect(r1.top - r0.bottom, closeTo(8.0, 0.5));
-    expect(r2.top - r1.bottom, closeTo(8.0, 0.5));
-    expect(r1.width, greaterThan(r2.width + 10.0)); // 「教务系统导入」宽于「手动添加」
-    expect(r0.right, closeTo(r1.right, 0.5));
-    expect(r1.right, closeTo(r2.right, 0.5));
+    // 标题菜单向下左对齐展开：5 颗胶囊高 52 dp、相邻间隔 8 dp、贴合内容长短不一。
+    final anchorBottom =
+        tester.getRect(find.byKey(const Key('schedule-week-menu'))).bottom;
+    final rects = [
+      for (var i = 0; i < 5; i++)
+        tester.getRect(find.byKey(ValueKey('glass-pill-item-$i'))),
+    ];
+    expect(rects.first.top, greaterThanOrEqualTo(anchorBottom));
+    for (var i = 0; i < rects.length; i++) {
+      expect(rects[i].height, closeTo(52.0, 0.5));
+      if (i > 0) {
+        expect(rects[i].top - rects[i - 1].bottom, closeTo(8.0, 0.5));
+        expect(rects[i].left, closeTo(rects[0].left, 0.5));
+      }
+    }
+    expect(rects[1].width, greaterThan(rects[0].width + 10.0)); // 「教务系统导入」宽于「手动添加」
 
-    // 点 × 关闭浮层（静默）。
-    await tester.tap(find.byKey(const Key('schedule-dock-plus-floating')));
+    // 点空白遮罩静默关闭菜单，标题位置不变且无震动。
+    await tester.tapAt(const Offset(320, 700));
     await tester.pumpAndSettle();
     expect(find.text('手动添加'), findsNothing);
+    expect(tester.getTopLeft(find.text('第 3 周')), titlePos);
     expect(haptics, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
-    // 再次打开并点「手动添加」进入编辑路由。
-    await tester.tap(find.byKey(const Key('schedule-dock-plus')));
-    await tester.pumpAndSettle();
+  testWidgets('周菜单点手动添加、文件导入与教务系统导入分别进入对应路由',
+      (tester) async {
+    final pushed = <String>[];
+    await pumpSchedule(tester, withRouter: true, pushedRoutes: pushed);
+
+    // 1. 手动添加 -> /course/edit
+    await openTitleMenu(tester);
     await tester.tap(find.text('手动添加'));
     await tester.pumpAndSettle();
     expect(pushed, ['/course/edit']);
+    expect(find.text('路由:/course/edit'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('第 3 周'), findsOneWidget);
+
+    // 2. 文件导入 -> /import
+    await openTitleMenu(tester);
+    await tester.tap(find.text('文件导入'));
+    await tester.pumpAndSettle();
+    expect(pushed, ['/course/edit', '/import']);
+    expect(find.text('路由:/import'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('第 3 周'), findsOneWidget);
+
+    // 3. 教务系统导入 -> /import/webview（含 WebView，保持平台默认转场）
+    await openTitleMenu(tester);
+    haptics.clear();
+    await tester.tap(find.text('教务系统导入'));
+    await tester.pumpAndSettle();
+    expect(pushed, ['/course/edit', '/import', '/import/webview']);
+    expect(find.text('路由:/import/webview'), findsOneWidget);
+    expect(haptics, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -779,6 +817,8 @@ void main() {
 
     expect(haptics, ['open']);
     expect(find.byKey(const Key('week-ruler-bar')), findsOneWidget);
+    expect(find.byKey(const Key('week-ruler-absorbed-plus')), findsNothing);
+    expect(find.byKey(const ValueKey('week-ruler-plus-slot')), findsNothing);
     await tapRulerWeek(tester, 5);
 
     expect(find.text('第 5 周'), findsOneWidget);
@@ -1099,14 +1139,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('长按 + (280 ms) 触发 open 并支持向上扫选执行', (tester) async {
+  testWidgets('长按标题周菜单 (280 ms) 触发 open 并支持扫选「教务系统导入」执行', (tester) async {
     final pushed = <String>[];
     await pumpSchedule(tester, withRouter: true, pushedRoutes: pushed);
     haptics.clear();
 
-    final plusCenter = tester.getCenter(find.byKey(const Key('schedule-dock-plus')));
-    final gesture = await tester.startGesture(plusCenter);
-    await tester.pump(AppMotion.longPressDuration + const Duration(milliseconds: 20));
+    expect(find.byKey(const Key('schedule-dock-plus')), findsNothing);
+    final menuCenter =
+        tester.getCenter(find.byKey(const Key('schedule-week-menu')));
+    final gesture = await tester.startGesture(menuCenter);
+    await tester.pump(
+      AppMotion.longPressDuration + const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
 
     expect(haptics, ['open']);
