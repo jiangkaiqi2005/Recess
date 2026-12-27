@@ -24,42 +24,48 @@ void main() {
         weeks: weeks,
       );
 
-  test('只保留当天星期且命中当前周的课程，按起始节次排序', () {
-    // now = 周一
+  test('CourseWeekIndex 只保留命中指定周与星期的课程', () {
     final courses = [
       _c('a', DateTime.monday, 3, 3),
       _c('b', DateTime.monday, 1, 2),
       _c('c', DateTime.tuesday, 1, 1),
-      _c('d', DateTime.monday, 5, 5, weeks: const [2]), // 本周无课
+      _c('d', DateTime.monday, 5, 5, weeks: const [2]), // 第 1 周无课
     ];
-    final slots = todayCourseSlots(
-      courses: courses,
-      currentWeek: 1,
-      now: DateTime(2026, 8, 31, 12, 0),
-      sectionTimes: sectionTimes,
-    );
-    expect(slots.map((s) => s.course.id), ['b', 'a']);
+    final week1 = CourseWeekIndex.fromCourses(courses).daysForWeek(1)!;
+    expect(week1[DateTime.monday - 1].map((c) => c.id), unorderedEquals(['a', 'b']));
+    expect(week1[DateTime.tuesday - 1].map((c) => c.id), ['c']);
   });
 
-  test('按当前钟点标注 未开始 / 进行中 / 已结束', () {
-    final courses = [
-      _c('early', DateTime.monday, 1, 1), // 08:00-08:45
-      _c('now', DateTime.monday, 2, 2), // 08:55-09:40
-      _c('later', DateTime.monday, 3, 3), // 10:00
-    ];
-    final slots = todayCourseSlots(
-      courses: courses,
-      currentWeek: 1,
-      now: DateTime(2026, 8, 31, 9, 0), // 正在上第 2 节
-      sectionTimes: sectionTimes,
+  test('courseStatusAt 按当前钟点标注 未开始 / 进行中 / 已结束', () {
+    final now = DateTime(2026, 8, 31, 9, 0); // 正在上第 2 节
+    expect(
+      courseStatusAt(
+        course: _c('early', DateTime.monday, 1, 1), // 08:00-08:45
+        now: now,
+        sectionTimes: sectionTimes,
+      ),
+      CourseStatus.done,
     );
-    expect(slots[0].status, CourseStatus.done);
-    expect(slots[1].status, CourseStatus.ongoing);
-    expect(slots[2].status, CourseStatus.upcoming);
+    expect(
+      courseStatusAt(
+        course: _c('now', DateTime.monday, 2, 2), // 08:55-09:40
+        now: now,
+        sectionTimes: sectionTimes,
+      ),
+      CourseStatus.ongoing,
+    );
+    expect(
+      courseStatusAt(
+        course: _c('later', DateTime.monday, 3, 3), // 10:00
+        now: now,
+        sectionTimes: sectionTimes,
+      ),
+      CourseStatus.upcoming,
+    );
   });
 
   test('课程自带 startTime/endTime 优先于节次时间表', () {
-    final course = const Course(
+    const course = Course(
       id: 'x',
       semesterId: 's',
       name: '自定时间',
@@ -71,17 +77,18 @@ void main() {
       useExplicitTimes: true,
       weeks: [1],
     );
-    final slots = todayCourseSlots(
-      courses: [course],
-      currentWeek: 1,
-      now: DateTime(2026, 8, 31, 8, 45), // 08:30-09:00 进行中
-      sectionTimes: sectionTimes,
+    expect(
+      courseStatusAt(
+        course: course,
+        now: DateTime(2026, 8, 31, 8, 45), // 08:30-09:00 进行中
+        sectionTimes: sectionTimes,
+      ),
+      CourseStatus.ongoing,
     );
-    expect(slots.single.status, CourseStatus.ongoing);
   });
 
   test('无钟点信息的课程状态为未开始（不崩溃）', () {
-    final course = const Course(
+    const course = Course(
       id: 'y',
       semesterId: 's',
       name: '无钟点',
@@ -90,36 +97,39 @@ void main() {
       endSection: 10,
       weeks: [1],
     );
-    final slots = todayCourseSlots(
-      courses: [course],
-      currentWeek: 1,
-      now: DateTime(2026, 8, 31, 9, 0),
-      sectionTimes: sectionTimes,
+    expect(
+      courseStatusAt(
+        course: course,
+        now: DateTime(2026, 8, 31, 9, 0),
+        sectionTimes: sectionTimes,
+      ),
+      CourseStatus.upcoming,
     );
-    expect(slots.single.status, CourseStatus.upcoming);
   });
 
   test('今日状态逐端回退，空串或不可解析显式端保持未开始降级', () {
     final base = _c('x', DateTime.monday, 1, 2).copyWith(useExplicitTimes: true);
-    final slots = todayCourseSlots(
-      courses: [
-        base.copyWith(id: 'start', startTime: '08:30'),
-        base.copyWith(id: 'end', endTime: '09:00'),
-        base.copyWith(id: 'empty', startTime: ''),
-        base.copyWith(id: 'bad', endTime: '不是钟点'),
-        base.copyWith(id: 'missing', endSection: 16),
-      ],
-      currentWeek: 1,
-      now: DateTime(2026, 8, 31, 9, 5),
-      sectionTimes: sectionTimes,
+    final cases = [
+      base.copyWith(id: 'start', startTime: '08:30'),
+      base.copyWith(id: 'end', endTime: '09:00'),
+      base.copyWith(id: 'empty', startTime: ''),
+      base.copyWith(id: 'bad', endTime: '不是钟点'),
+      base.copyWith(id: 'missing', endSection: 16),
+    ];
+    final now = DateTime(2026, 8, 31, 9, 5);
+    expect(
+      {
+        for (final c in cases)
+          c.id: courseStatusAt(course: c, now: now, sectionTimes: sectionTimes),
+      },
+      {
+        'start': CourseStatus.ongoing,
+        'end': CourseStatus.done,
+        'empty': CourseStatus.upcoming,
+        'bad': CourseStatus.upcoming,
+        'missing': CourseStatus.upcoming,
+      },
     );
-    expect({for (final slot in slots) slot.course.id: slot.status}, {
-      'start': CourseStatus.ongoing,
-      'end': CourseStatus.done,
-      'empty': CourseStatus.upcoming,
-      'bad': CourseStatus.upcoming,
-      'missing': CourseStatus.upcoming,
-    });
   });
 
   test('filterCourses 按名称/教师/教室模糊匹配（不区分大小写）', () {

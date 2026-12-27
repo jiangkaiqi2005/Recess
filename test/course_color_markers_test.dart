@@ -85,13 +85,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('详情'));
         await tester.pumpAndSettle();
-        final marker = find.byWidgetPredicate(
-          (widget) =>
-              widget is Container &&
-              widget.constraints?.maxWidth == 16 &&
-              widget.constraints?.maxHeight == 16 &&
-              widget.decoration is BoxDecoration,
-        );
+        final marker = find.byKey(const Key('course-detail-color-band'));
         final detail = tester.widget<Container>(marker);
         expect((detail.decoration! as BoxDecoration).color, expected);
         expect(tester.takeException(), isNull);

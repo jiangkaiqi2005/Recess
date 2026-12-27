@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:recess/core/constants/app_constants.dart';
+import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
+import 'package:recess/core/widgets/fluid_bottom_sheet.dart';
 import '../application/section_times_provider.dart';
 import '../domain/section_time_shift.dart';
 
@@ -66,8 +68,10 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
                         '修改第一节开始时间时，所有已设置节次一起前移或后移，保留课长、课间和午休间隔。',
                       ),
                       value: _shiftFollowing,
-                      onChanged:
-                          (value) => setState(() => _shiftFollowing = value),
+                      onChanged: (value) {
+                        AppHaptics.press();
+                        setState(() => _shiftFollowing = value);
+                      },
                     );
                   }
                   final section = i;
@@ -129,6 +133,7 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
                                   .toList(),
                           onChanged: (v) {
                             if (v != null) {
+                              AppHaptics.tick();
                               ref
                                   .read(sectionTimesProvider.notifier)
                                   .setSectionDuration(section, v);
@@ -234,18 +239,15 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
   }
 
   void _showTemplatePicker(BuildContext context) {
-    showModalBottomSheet(
+    showFluidModalBottomSheet<void>(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
       builder: (ctx) {
         return SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               const Padding(
-                padding: EdgeInsets.all(16),
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
                 child: Text(
                   '选择节次模板',
                   style: TextStyle(fontWeight: FontWeight.w600),

@@ -12,6 +12,7 @@ import 'package:recess/core/models/semester.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
+import 'package:recess/features/schedule/domain/week_ruler_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/semester/presentation/semester_screen.dart';
@@ -101,14 +102,30 @@ void main() {
   }
 
   Future<void> openToday(WidgetTester tester) async {
-    await tester.tap(find.byIcon(Icons.more_vert));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('今日课程'));
+    await tester.tap(find.byKey(const Key('schedule-dock-today')));
     await tester.pumpAndSettle();
   }
 
-  Finder todayText(String text) =>
-      find.descendant(of: find.byType(BottomSheet), matching: find.text(text));
+  Finder todayWideCourse(int week) =>
+      find.byKey(ValueKey('course-wide-c$week'));
+
+  Future<void> tapRulerWeek(
+    WidgetTester tester,
+    int week, {
+    int totalWeeks = 18,
+  }) async {
+    final bar = find.byKey(const Key('week-ruler-bar'));
+    expect(bar, findsOneWidget);
+    final rect = tester.getRect(bar);
+    final x = rect.left +
+        rulerWeekToX(
+          week: week.toDouble(),
+          totalWeeks: totalWeeks,
+          width: rect.width,
+        );
+    await tester.tapAt(Offset(x, rect.center.dy));
+    await tester.pumpAndSettle();
+  }
 
   String dateKey(DateTime date) =>
       '${date.year.toString().padLeft(4, '0')}-'
@@ -182,7 +199,8 @@ void main() {
     await mount(tester);
     container.read(selectedWeekProvider.notifier).goTo(16, totalWeeks: 18);
     await tester.pumpAndSettle();
-    expect(find.text('第 16 周   当前为第 12 周'), findsOneWidget);
+    expect(find.text('第 16 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
     final controller =
         tester.widget<PageView>(find.byType(PageView)).controller;
     await openEdit(tester, '测试学期');
@@ -208,9 +226,10 @@ void main() {
     );
     expect(tester.widget<Text>(day).style!.fontWeight, FontWeight.bold);
     await openToday(tester);
-    expect(todayText('第8周课程'), findsOneWidget);
-    expect(todayText('第12周课程'), findsNothing);
-    expect(find.textContaining('第 8 周 · 周'), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+    expect(todayWideCourse(8), findsOneWidget);
+    expect(todayWideCourse(12), findsNothing);
+    expect(find.textContaining('· 第 8 周'), findsOneWidget);
     await tester.runAsync(
       () => container.read(widgetServiceProvider).updateWidget(),
     );
@@ -236,20 +255,20 @@ void main() {
     await mount(tester);
     await tester.tap(find.byKey(const Key('schedule-week-menu')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('跳转到第几周'));
+    await tester.tap(find.text('跳到第几周'));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.descendant(of: find.byType(BottomSheet), matching: find.text('5')),
-    );
-    await tester.pumpAndSettle();
+    await tapRulerWeek(tester, 5, totalWeeks: 18);
     expect(container.read(selectedWeekProvider), 5);
-    expect(find.text('第 5 周   当前为第 12 周'), findsOneWidget);
+    expect(find.text('第 5 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
     final saved = await tester.runAsync(
       () => container.read(semesterRepositoryProvider).getActiveSemester(),
     );
     expect(saved!.currentWeekOverride, 12);
     await openToday(tester);
-    expect(todayText('第12周课程'), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+    expect(todayWideCourse(12), findsOneWidget);
+    expect(find.textContaining('· 第 12 周'), findsOneWidget);
     await tester.runAsync(
       () => container.read(widgetServiceProvider).updateWidget(),
     );
@@ -273,7 +292,8 @@ void main() {
     router.pop();
     await tester.pumpAndSettle();
     expect(container.read(selectedWeekProvider), 16);
-    expect(find.text('第 16 周   当前为第 12 周'), findsOneWidget);
+    expect(find.text('第 16 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
     final semesters =
         (await tester.runAsync(
           () => container.read(semesterRepositoryProvider).getSemesters(),
@@ -324,7 +344,8 @@ void main() {
     router.pop();
     await tester.pumpAndSettle();
     expect(container.read(selectedWeekProvider), 16);
-    expect(find.text('第 16 周   当前为第 12 周'), findsOneWidget);
+    expect(find.text('第 16 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
     await tester.runAsync(
       () => container.read(widgetServiceProvider).updateWidget(),
     );
@@ -356,8 +377,9 @@ void main() {
       );
       expect(tester.widget<Text>(day).style!.fontWeight, FontWeight.bold);
       await openToday(tester);
-      expect(todayText('第${sample.valid}周课程'), findsOneWidget);
-      expect(find.textContaining('第 ${sample.valid} 周 · 周'), findsOneWidget);
+      expect(find.text('今天'), findsOneWidget);
+      expect(todayWideCourse(sample.valid), findsOneWidget);
+      expect(find.textContaining('· 第 ${sample.valid} 周'), findsOneWidget);
       await tester.runAsync(
         () => container.read(widgetServiceProvider).updateWidget(),
       );
@@ -391,8 +413,12 @@ void main() {
     );
     expect(tester.widget<Text>(day).style!.fontWeight, FontWeight.normal);
     await openToday(tester);
-    expect(todayText('尚未开学'), findsOneWidget);
-    expect(todayText('第1周课程'), findsNothing);
+    expect(
+      find.descendant(of: find.byType(SnackBar), matching: find.text('尚未开学')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+    expect(todayWideCourse(1), findsNothing);
     await tester.runAsync(
       () => container.read(widgetServiceProvider).updateWidget(),
     );
@@ -424,8 +450,9 @@ void main() {
     await mount(tester);
     expect(find.text('第 1 周'), findsOneWidget);
     await openToday(tester);
-    expect(todayText('第1周课程'), findsOneWidget);
-    expect(find.textContaining('第 1 周 · 周'), findsOneWidget);
+    expect(find.text('今天'), findsOneWidget);
+    expect(todayWideCourse(1), findsOneWidget);
+    expect(find.textContaining('· 第 1 周'), findsOneWidget);
     await tester.runAsync(
       () => container.read(widgetServiceProvider).updateWidget(),
     );
@@ -448,16 +475,21 @@ void main() {
     );
     await mount(tester);
     expect(find.text('第 8 周'), findsOneWidget);
-    expect(find.textContaining('当前为第'), findsNothing);
+    expect(find.text('回本周'), findsNothing);
+    expect(find.text('课表'), findsOneWidget);
     final day = find.descendant(
       of: find.byKey(const ValueKey(8)),
       matching: find.text('周${dayLabels[now.weekday - 1]}'),
     );
     expect(tester.widget<Text>(day).style!.fontWeight, FontWeight.normal);
     await openToday(tester);
-    expect(todayText('学期已结束'), findsOneWidget);
-    expect(todayText('第9周课程'), findsNothing);
-    expect(todayText('第8周课程'), findsNothing);
+    expect(
+      find.descendant(of: find.byType(SnackBar), matching: find.text('学期已结束')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+    expect(todayWideCourse(9), findsNothing);
+    expect(todayWideCourse(8), findsNothing);
     await tester.runAsync(
       () => container.read(widgetServiceProvider).updateWidget(),
     );

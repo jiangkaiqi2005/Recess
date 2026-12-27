@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/models/import_diagnostic.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/features/import/application/import_provider.dart';
@@ -17,7 +18,14 @@ class ImportScreen extends ConsumerWidget {
       if (next.status == ImportStatus.preview &&
           next.errorMessage != null &&
           previous?.status == ImportStatus.importing) {
+        AppHaptics.error();
         showMessage(context, next.errorMessage!);
+      } else if (next.status == ImportStatus.done &&
+          previous?.status != ImportStatus.done) {
+        AppHaptics.success();
+      } else if (next.status == ImportStatus.error &&
+          previous?.status != ImportStatus.error) {
+        AppHaptics.error();
       }
     });
     final state = ref.watch(importProvider);
@@ -216,7 +224,10 @@ class _PreviewList extends ConsumerWidget {
         ),
         ImportModeSelector(
           mode: state.mode,
-          onChanged: notifier.setMode,
+          onChanged: (mode) {
+            AppHaptics.tick();
+            notifier.setMode(mode);
+          },
         ),
         if (state.diagnostics.isNotEmpty)
           ImportDiagnosticsCard(diagnostics: state.diagnostics),
@@ -225,7 +236,10 @@ class _PreviewList extends ConsumerWidget {
             courses: state.courses,
             mode: state.mode,
             divider: true,
-            onToggle: notifier.toggleSelected,
+            onToggle: (index) {
+              AppHaptics.tick();
+              notifier.toggleSelected(index);
+            },
           ),
         ),
       ],

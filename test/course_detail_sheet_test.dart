@@ -153,18 +153,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(copied, 'https://mooc1.chaoxing.com');
-    // 提示显示在弹层自己的 Scaffold 里，而不是被弹层挡住的下层页面。
+    // 提示显示在详情卡片自己的 Scaffold 里，而不是被遮罩挡住的下层页面。
     expect(
       find.descendant(
-        of: find.byType(BottomSheet),
+        of: find.byKey(const Key('course-detail-card')),
         matching: find.text('已复制链接'),
       ),
       findsOneWidget,
     );
     final snackBar = tester.getRect(find.byType(SnackBar));
-    final sheet = tester.getRect(find.byType(BottomSheet));
-    expect(snackBar.bottom, lessThanOrEqualTo(sheet.bottom));
-    expect(snackBar.top, greaterThanOrEqualTo(sheet.top));
+    final card = tester.getRect(find.byKey(const Key('course-detail-card')));
+    expect(snackBar.bottom, lessThanOrEqualTo(card.bottom));
+    expect(snackBar.top, greaterThanOrEqualTo(card.top));
   });
 
   testWidgets('打开链接失败时在弹层上方提示', (tester) async {
@@ -188,7 +188,7 @@ void main() {
     expect(launched, 'https://mooc1.chaoxing.com');
     expect(
       find.descendant(
-        of: find.byType(BottomSheet),
+        of: find.byKey(const Key('course-detail-card')),
         matching: find.text('无法打开链接：https://mooc1.chaoxing.com'),
       ),
       findsOneWidget,
@@ -198,9 +198,9 @@ void main() {
   testWidgets('短内容的面板仍按内容高度显示，按钮可点', (tester) async {
     await openSheet(tester, withoutPlatforms);
 
-    final sheet = tester.getRect(find.byType(BottomSheet));
-    // 默认 800 高的测试窗口里，弹层上限为 9/16；内容较少时应明显更矮。
-    expect(sheet.height, lessThan(800 * 9 / 16));
+    final card = tester.getRect(find.byKey(const Key('course-detail-card')));
+    // 默认 800 高的测试窗口里，详情卡上限为 70% 屏高；内容较少时应明显更矮。
+    expect(card.height, lessThan(800 * 9 / 16));
     // 铺在上层的透明 Scaffold 不拦截触摸。
     expect(find.text('编辑课程').hitTestable(), findsOneWidget);
     expect(find.text('复制课程').hitTestable(), findsOneWidget);

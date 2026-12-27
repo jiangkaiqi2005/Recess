@@ -446,12 +446,11 @@ void main() {
       DateTime(2026, 9, 7, 14, 15),
     );
     expect(
-      todayCourseSlots(
-        courses: [course],
-        currentWeek: 3,
+      courseStatusAt(
+        course: course,
         sectionTimes: times,
         now: DateTime(2026, 9, 7, 17),
-      ).single.status,
+      ),
       CourseStatus.ongoing,
     );
     final exported = await backup.exportJson();

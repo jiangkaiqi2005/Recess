@@ -111,14 +111,16 @@ void main() {
     // 失败态下仍可翻页；翻到第 4 周后重试不应重置查看周。
     await tester.fling(find.byType(PageView), const Offset(-300, 0), 1000);
     await tester.pumpAndSettle();
-    expect(find.text('第 4 周   当前为第 3 周'), findsOneWidget);
+    expect(find.text('第 4 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
 
     await tester.tap(find.text('重试').first);
     await tester.pumpAndSettle();
 
     expect(find.text('课表加载失败'), findsNothing);
     expect(find.text('高等数学'), findsWidgets);
-    expect(find.text('第 4 周   当前为第 3 周'), findsOneWidget);
+    expect(find.text('第 4 周'), findsOneWidget);
+    expect(find.text('回本周'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

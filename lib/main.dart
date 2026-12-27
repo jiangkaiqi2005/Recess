@@ -9,6 +9,7 @@ import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
 import 'package:recess/features/notification/application/reminder_settings_provider.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/haptics_settings_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'package:recess/features/settings/application/theme_mode_provider.dart';
 import 'package:recess/features/update/application/app_update_controller.dart';
@@ -116,6 +117,8 @@ class _AppEffectsState extends ConsumerState<_AppEffects>
     // 首次访问时取出小组件与通知服务（懒加载，失败静默）。
     _service ??= ref.read(widgetServiceProvider);
     _notificationService ??= ref.read(notificationServiceProvider);
+    // 尽早同步用户持久化的触感开关，且仅订阅不触发整棵根壳层重建。
+    ref.listen(hapticsEnabledProvider, (_, __) {});
 
     // 任一与「今日课程 / 提醒」相关的数据变化，都触发一次防抖同步。
     ref.listen(activeSemesterProvider, (_, __) => _onDataChanged());

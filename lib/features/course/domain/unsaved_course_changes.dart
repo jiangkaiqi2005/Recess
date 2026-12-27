@@ -30,3 +30,20 @@ bool hasUnsavedCourseChanges({
 
 bool _sameWeeks(List<int> a, List<int> b) =>
     a.length == b.length && {...a}.containsAll(b);
+
+/// 判断编辑保存是否改变了课程在课表网格/全天行中的位置或出现周次（纯函数）。
+///
+/// 普通课变更星期、起止节次或周次集合，或整周课变更周次集合，返回 `true`；
+/// 仅修改课名、教师、教室、颜色、平台或备注返回 `false`（可继续缩回原卡片）。
+bool didCourseSlotChange({
+  required Course initial,
+  required Course saved,
+  required bool fullWeek,
+}) {
+  final sameWeeks = _sameWeeks(initial.weeks, saved.weeks);
+  if (fullWeek) return !sameWeeks;
+  return initial.dayOfWeek != saved.dayOfWeek ||
+      initial.startSection != saved.startSection ||
+      initial.endSection != saved.endSection ||
+      !sameWeeks;
+}

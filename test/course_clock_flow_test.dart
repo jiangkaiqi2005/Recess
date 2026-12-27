@@ -137,12 +137,11 @@ void main() {
         isEmpty,
       );
       expect(
-        todayCourseSlots(
-          courses: courses,
-          currentWeek: 7,
+        courseStatusAt(
+          course: courses.single,
           sectionTimes: times,
           now: DateTime(2026, 10, 25, 15),
-        ).single.status,
+        ),
         CourseStatus.upcoming,
       );
       await container.read(widgetServiceProvider).updateWidget();
@@ -211,12 +210,11 @@ void main() {
         (hour: 18, minute: 5, status: CourseStatus.done),
       ]) {
         expect(
-          todayCourseSlots(
-            courses: courses,
-            currentWeek: 7,
+          courseStatusAt(
+            course: courses.single,
             now: DateTime(2026, 10, 25, sample.hour, sample.minute),
             sectionTimes: times,
-          ).single.status,
+          ),
           sample.status,
         );
       }
@@ -297,17 +295,10 @@ void main() {
       expect(find.text('08:00'), findsWidgets);
       expect(find.text('09:40'), findsWidgets);
       if (entry == '今日课程') {
-        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.tap(find.byKey(const Key('schedule-dock-today')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('今日课程'));
-        await tester.pumpAndSettle();
-        expect(find.text('08:30-09:00'), findsOneWidget);
-        await tester.tap(
-          find.descendant(
-            of: find.byType(BottomSheet),
-            matching: find.text('钟点对照课'),
-          ),
-        );
+        expect(find.text('08:30–09:00 · 第1-2节'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('course-wide-c')));
       } else if (entry == '搜索') {
         await tester.tap(find.byTooltip('搜索课程'));
         await tester.pumpAndSettle();
@@ -439,14 +430,15 @@ void main() {
             () => container.read(courseRepositoryProvider).getCourses('s'),
           ))!;
       final sections = container.read(sectionTimesProvider);
-      final statuses = todayCourseSlots(
-        courses: courses,
-        currentWeek: 1,
-        now: DateTime(2026, 9, 7, 9, 45),
-        sectionTimes: sections,
-      );
       expect(
-        {for (final slot in statuses) slot.course.name: slot.status},
+        {
+          for (final course in courses)
+            course.name: courseStatusAt(
+              course: course,
+              now: DateTime(2026, 9, 7, 9, 45),
+              sectionTimes: sections,
+            ),
+        },
         {
           '教务快照': change == '重置' ? CourseStatus.done : CourseStatus.ongoing,
           '节次课程': change == '重置' ? CourseStatus.done : CourseStatus.ongoing,
@@ -512,7 +504,9 @@ void main() {
               ? '08:00-11:15'
               : '08:00-09:40';
       expect(find.text('周一 第1-2节 ($range)'), findsOneWidget);
-      Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+      Navigator.of(
+        tester.element(find.byKey(const Key('course-detail-card'))),
+      ).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.text('教务快照'));
       await tester.pumpAndSettle();
