@@ -867,7 +867,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('正常力度（800–1600 dp/s）甩动翻周过冲 3%–6% 页宽再弹回', (tester) async {
+  testWidgets('正常力度（800–1600 dp/s）甩动翻周过冲克制在 1%–2% 页宽再落位', (tester) async {
     await pumpSchedule(tester);
     final pageView = tester.widget<PageView>(find.byType(PageView));
 
@@ -880,9 +880,9 @@ void main() {
     }
     await tester.pumpAndSettle();
 
-    // 目标是 page 3.0，1200 dp/s 正常力度甩动后过冲落在 3%–6% 页宽（3.03–3.06）。
+    // 目标是 page 3.0，1200 dp/s 正常力度甩动后过冲落在 1%–2% 页宽（3.01–3.02）。
     final overshootPct = maxPage - 3.0;
-    expect(overshootPct, inInclusiveRange(0.03, 0.06));
+    expect(overshootPct, inInclusiveRange(0.01, 0.02));
     expect(pageView.controller!.page, closeTo(3.0, 0.01));
     expect(tester.takeException(), isNull);
   });

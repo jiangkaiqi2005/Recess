@@ -76,6 +76,31 @@ void main() {
       }
     });
 
+    test('pageFling 在正常翻周力度（800–1600 dp/s）下过冲落在 1%–2% 页宽范围内', () {
+      expect(AppMotion.pageFling.duration.inMilliseconds, 360);
+      expect(AppMotion.pageFling.bounce, closeTo(0.205, 0.0001));
+
+      // 与 fling 同一口径：360 dp 页宽，起手点与拖出 1/3 后两种常见起甩距离。
+      for (final start in [0.0, 120.0]) {
+        for (final velocity in [800.0, 1000.0, 1200.0, 1400.0, 1600.0]) {
+          final sim =
+              SpringSimulation(AppMotion.pageFling, start, 360.0, velocity);
+          var peak = 360.0;
+          for (var ms = 0; ms <= 1000; ms++) {
+            peak = math.max(peak, sim.x(ms / 1000.0));
+          }
+          final overshootPct = (peak - 360.0) / 360.0;
+          expect(
+            overshootPct,
+            inInclusiveRange(0.01, 0.02),
+            reason:
+                'start=$start velocity=$velocity overshoot=${overshootPct * 100}%',
+          );
+          expect(sim.x(1.0), closeTo(360.0, 0.05));
+        }
+      }
+    });
+
     test('pop 与 exit 搭配对应容差时 3 颗胶囊展开 <= 340 ms，收起 <= 200 ms', () {
       final popSim = SpringSimulation(
         AppMotion.pop,

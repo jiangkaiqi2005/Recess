@@ -22,6 +22,15 @@ class AppMotion {
     bounce: 0.32,
   );
 
+  /// 翻周松手落位专用弹簧（360 ms，bounce 0.205）：800–1600 dp/s 力度下首次过冲约 1.1%–1.7% 页宽。
+  ///
+  /// 与单日缩放/回弹共用的 [fling] 分离，避免收敛翻周过冲时影响非翻周动画。
+  static final SpringDescription pageFling =
+      SpringDescription.withDurationAndBounce(
+    duration: const Duration(milliseconds: 360),
+    bounce: 0.205,
+  );
+
   /// 胶囊展开与按压松手（300 ms，bounce 0.12）。
   static final SpringDescription pop = SpringDescription.withDurationAndBounce(
     duration: const Duration(milliseconds: 300),

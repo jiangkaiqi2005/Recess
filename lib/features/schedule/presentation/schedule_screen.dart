@@ -1369,14 +1369,14 @@ class _WeekFade extends CustomPainter {
       background != oldDelegate.background;
 }
 
-/// 翻周分页物理：采用 `AppMotion.fling`（420 ms，bounce 0.32）继承手指速度，
-/// 正常力度甩动产生 3%–6% 页宽的自然过冲，到达过冲峰值后以临界阻尼 `AppMotion.exit`
+/// 翻周分页物理：采用 `AppMotion.pageFling`（360 ms，bounce 0.205）继承手指速度，
+/// 正常力度甩动产生 1%–2% 页宽的克制过冲，到达过冲峰值后以临界阻尼 `AppMotion.exit`
 /// 平滑落回目标页（C¹ 连续、零二次反向下冲），避免尾帧 < 1 dp 振荡误触发已离屏周的 30 门课重建。
 class _SchedulePagePhysics extends PageScrollPhysics {
   const _SchedulePagePhysics({super.parent});
 
   @override
-  SpringDescription get spring => AppMotion.fling;
+  SpringDescription get spring => AppMotion.pageFling;
 
   @override
   _SchedulePagePhysics applyTo(ScrollPhysics? ancestor) {

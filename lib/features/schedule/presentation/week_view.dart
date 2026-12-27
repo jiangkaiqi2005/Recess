@@ -1320,31 +1320,15 @@ class _DayHeaderRow extends StatelessWidget {
                             ),
                             if (date != null) ...[
                               const SizedBox(height: 2),
-                              if (isToday)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 1,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: theme.colorScheme.primary,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    '${date.day}',
-                                    style: dateStyle?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                      color: theme.colorScheme.onPrimary,
-                                    ),
-                                  ),
-                                )
-                              else
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 1,
-                                  ),
-                                  child: Text('${date.day}', style: dateStyle),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 1),
+                                child: Text(
+                                  '${date.day}',
+                                  style: isToday
+                                      ? highlight(dateStyle)
+                                      : dateStyle,
                                 ),
+                              ),
                             ],
                           ],
                         ),
