@@ -96,6 +96,8 @@ void main() {
     expect(find.text('编辑整周课'), findsOneWidget);
     expect(find.text('星期'), findsNothing);
     expect(find.text('节次'), findsNothing);
+    expect(find.byKey(const Key('course-edit-section-stepper')), findsNothing);
+    expect(find.byKey(const Key('course-edit-fullweek-preview')), findsOneWidget);
     expect(find.text('课程平台'), findsNothing);
     expect(find.text('上课周次'), findsOneWidget);
     expect(find.text('已选 3 周'), findsOneWidget);
@@ -104,7 +106,7 @@ void main() {
     await tester.enterText(fields.at(1), '王老师');
     await tester.enterText(fields.at(2), '实验楼-305');
     await tester.enterText(fields.at(3), '带开发板');
-    await tester.tap(find.widgetWithText(FilterChip, '17'));
+    await tester.tap(find.byKey(const Key('course-edit-week-17')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();

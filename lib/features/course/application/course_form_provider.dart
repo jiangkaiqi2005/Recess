@@ -7,6 +7,8 @@ import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/course_repository.dart';
 import 'package:recess/data/repositories/full_week_course_repository.dart';
+import 'package:recess/features/course/application/course_platforms_provider.dart';
+import 'package:recess/features/course/domain/unsaved_course_changes.dart';
 
 const _fullWeekPrefix = 'fullweek:';
 
@@ -67,6 +69,45 @@ final courseInitialProvider =
   );
 });
 
+/// 当前编辑课程所属学期的普通课快照（供迷你课表淡显同学期课程与实时撞课检测）。
+///
+/// 采用单次查询而非长连接 Drift 流：编辑页期间不会有其他页面并发改动本学期课表，
+/// 同时避免退出编辑页或测试 teardown 释放 `ProviderScope` 时触发 Drift
+/// `StreamQueryStore.markAsClosed` 的零延迟计时器。
+final courseEditPeersProvider = FutureProvider.autoDispose
+    .family<List<Course>, String>((ref, semesterId) async {
+  if (semesterId.isEmpty) return const [];
+  return ref.watch(courseRepositoryProvider).getCourses(semesterId);
+});
+
+/// 课程编辑页未保存脏态派生 Provider：仅在布尔脏态翻转时通知订阅者。
+///
+/// 供顶栏保存圆钮与路由级退出守卫共用，避免表单已脏后继续输入文字时重复触发重建。
+final courseHasUnsavedChangesProvider = Provider.autoDispose.family<
+    bool, ({Course initialCourse, List<CoursePlatform> initialPlatforms})>(
+  (ref, baseline) => hasUnsavedCourseChanges(
+    draft: ref.watch(courseFormProvider),
+    initial: baseline.initialCourse,
+    platforms: ref.watch(coursePlatformsFormProvider),
+    initialPlatforms: baseline.initialPlatforms,
+  ),
+);
+
+/// 读取当前课程编辑页是否存在未保存改动；初始快照尚未就绪时返回 `false`。
+bool watchCourseUnsavedChanges(
+  WidgetRef ref, {
+  required Course? initialCourse,
+  required List<CoursePlatform>? initialPlatforms,
+}) {
+  if (initialCourse == null || initialPlatforms == null) return false;
+  return ref.watch(
+    courseHasUnsavedChangesProvider((
+      initialCourse: initialCourse,
+      initialPlatforms: initialPlatforms,
+    )),
+  );
+}
+
 /// 课程表单状态机。所有字段修改都通过 copyWith 生成新状态，UI 直接 watch。
 final courseFormProvider =
     StateNotifierProvider.autoDispose<CourseFormNotifier, Course>(
@@ -126,6 +167,21 @@ class CourseFormNotifier extends StateNotifier<Course> {
       state = state.copyWith(notes: v, clearEmptyText: true);
 
   void setDayOfWeek(int d) => state = state.copyWith(dayOfWeek: d);
+
+  /// 原子更新星期与起止节次（供迷你课表网格直点落位使用，避免中间态多次重建）。
+  void setSlot({
+    required int dayOfWeek,
+    required int startSection,
+    required int endSection,
+  }) {
+    final safeStart = startSection < 1 ? 1 : startSection;
+    final safeEnd = endSection < safeStart ? safeStart : endSection;
+    state = state.copyWith(
+      dayOfWeek: dayOfWeek.clamp(1, 7),
+      startSection: safeStart,
+      endSection: safeEnd,
+    );
+  }
 
   void setStartSection(int s) {
     final end = state.endSection < s ? s : state.endSection;

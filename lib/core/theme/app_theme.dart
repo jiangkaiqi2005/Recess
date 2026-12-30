@@ -10,6 +10,7 @@ class AppColors {
 
   static const backgroundLight = Color(0xFFF3F6FB);
   static const surfaceLight = Color(0xFFFFFFFF);
+  static const surfaceSubtleLight = Color(0xFFF7F9FD);
   static const surfaceMutedLight = Color(0xFFEAF0F8);
   static const outlineLight = Color(0xFFD6DFEC);
   static const textLight = Color(0xFF182033);
@@ -17,10 +18,17 @@ class AppColors {
 
   static const backgroundDark = Color(0xFF0B101A);
   static const surfaceDark = Color(0xFF141B27);
+  static const surfaceSubtleDark = Color(0xFF192231);
   static const surfaceMutedDark = Color(0xFF1C2635);
   static const outlineDark = Color(0xFF324055);
   static const textDark = Color(0xFFEDF2FC);
   static const textMutedDark = Color(0xFFA8B4C7);
+
+  static Color surfaceSubtle(Brightness brightness) =>
+      brightness == Brightness.dark ? surfaceSubtleDark : surfaceSubtleLight;
+
+  static Color surfaceMuted(Brightness brightness) =>
+      brightness == Brightness.dark ? surfaceMutedDark : surfaceMutedLight;
 }
 
 class AppTheme {

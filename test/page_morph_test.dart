@@ -1092,6 +1092,7 @@ void main() {
         240,
         scrollable: formScrollable,
       );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('删除课程'));
       await tester.pumpAndSettle();
 
@@ -1200,19 +1201,11 @@ void main() {
           )
           .first;
       await tester.scrollUntilVisible(
-        find.text('卡片颜色'),
+        find.byKey(const Key('course-edit-week-2')),
         200,
         scrollable: weeksFormScrollable,
       );
-      await tester.tap(
-        find.ancestor(
-          of: find.descendant(
-            of: find.byKey(const Key('course-edit-weeks-wrap')),
-            matching: find.text('2'),
-          ),
-          matching: find.byType(FilterChip),
-        ),
-      );
+      await tester.tap(find.byKey(const Key('course-edit-week-2')));
       await tester.pump();
       await tester.tap(find.byTooltip('保存'));
       await tester.runAsync(

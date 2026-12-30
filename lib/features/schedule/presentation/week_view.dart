@@ -15,6 +15,7 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/motion/page_morph.dart';
+import 'package:recess/core/theme/course_card_color.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/glass_pill_menu.dart';
@@ -30,6 +31,8 @@ import 'package:recess/features/schedule/presentation/schedule_zoom_controller.d
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'course_detail_sheet.dart';
+
+export 'package:recess/core/theme/course_card_color.dart' show courseCardColor;
 
 /// 每节高度（px）。节次多到超出屏幕时网格区可纵向滚动。
 const double _sectionHeight = 56.0;
@@ -2813,40 +2816,6 @@ class _RenderFixedWidthClipSlot extends RenderShiftedBox {
     (c.parentData! as BoxParentData).offset = Offset.zero;
   }
 }
-
-final Map<int, Color> _customCourseColorCache = <int, Color>{};
-
-/// 色板使用已确认的主题色值；自定义颜色保留原来的白字可读性处理并缓存结果。
-Color courseCardColor(Color base, Brightness brightness) {
-  final value = base.toARGB32();
-  if (AppConstants.coursePaletteIndex(value) != null) {
-    return Color(AppConstants.courseDisplayColor(
-      value,
-      dark: brightness == Brightness.dark,
-    ));
-  }
-  final cacheKey = (value << 1) | (brightness == Brightness.dark ? 1 : 0);
-  final cached = _customCourseColorCache[cacheKey];
-  if (cached != null) return cached;
-
-  var hsl = HSLColor.fromColor(base);
-  var color = base;
-  while (_contrastWithWhite(color) < 3.0 && hsl.lightness > 0) {
-    hsl = hsl.withLightness(math.max(0, hsl.lightness - 0.01));
-    color = hsl.toColor();
-  }
-  if (brightness == Brightness.dark) {
-    color = hsl.withLightness(hsl.lightness * 0.82).toColor();
-  }
-  if (_customCourseColorCache.length >= 64) {
-    _customCourseColorCache.clear();
-  }
-  _customCourseColorCache[cacheKey] = color;
-  return color;
-}
-
-double _contrastWithWhite(Color background) =>
-    1.05 / (background.computeLuminance() + 0.05);
 
 /// 无课程时的友好空状态。区分"无任何课程"和"本周无课"。
 class _EmptyWeekHint extends StatefulWidget {

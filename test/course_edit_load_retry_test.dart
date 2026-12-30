@@ -110,7 +110,7 @@ void main() {
     expect(find.text('课程加载失败'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     expect(find.textContaining('forced course read failure'), findsNothing);
-    expect(find.text('课程名称'), findsNothing);
+    expect(find.byType(CourseFormBody), findsNothing);
 
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
