@@ -112,14 +112,8 @@ void main() {
     return decoration.shape == BoxShape.circle && decoration.border == null;
   });
 
-  Future<void> pickSection(
-    WidgetTester tester, {
-    required int dropdownIndex,
-    required String section,
-  }) async {
-    await tester.tap(find.byType(DropdownButton<int>).at(dropdownIndex));
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining(section).last);
+  Future<void> tapStepper(WidgetTester tester, String key) async {
+    await tester.tap(find.byKey(Key(key)));
     await tester.pumpAndSettle();
   }
 
@@ -159,26 +153,41 @@ void main() {
     ),
     (
       '星期',
-      (tester) => tester.tap(find.widgetWithText(ChoiceChip, '周三')),
-      (tester) async => expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '周三'))
-            .selected,
-        isTrue,
-      ),
+      (tester) => tester.tap(find.byKey(const Key('course-edit-day-3'))),
+      (tester) async {
+        final label = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('course-edit-day-3')),
+            matching: find.text('周三'),
+          ),
+        );
+        expect(label.style?.fontWeight, FontWeight.w800);
+      },
     ),
     (
       '起始节次',
-      (tester) => pickSection(tester, dropdownIndex: 0, section: '第3节'),
+      (tester) => tapStepper(tester, 'course-edit-start-inc'),
       (tester) async {
-        expect(find.textContaining('第3节'), findsWidgets);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('course-edit-section-stepper')),
+            matching: find.text('第 2 节'),
+          ),
+          findsNWidgets(2),
+        );
       },
     ),
     (
       '结束节次',
-      (tester) => pickSection(tester, dropdownIndex: 1, section: '第4节'),
+      (tester) => tapStepper(tester, 'course-edit-end-inc'),
       (tester) async {
-        expect(find.textContaining('第4节'), findsWidgets);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('course-edit-section-stepper')),
+            matching: find.text('第 3 节'),
+          ),
+          findsOneWidget,
+        );
       },
     ),
     (
@@ -225,7 +234,7 @@ void main() {
         await tester.tap(find.text('继续编辑'));
         await tester.pumpAndSettle();
         expect(find.text('放弃修改？'), findsNothing);
-        expect(find.text('课程名称'), findsOneWidget);
+        expect(find.byType(CourseFormBody), findsOneWidget);
         await expectVisible(tester);
         final courses = await coursesInDb(tester);
         expect(courses.where((c) => c.id != 'c1'), isEmpty);
@@ -292,18 +301,19 @@ void main() {
     await tester.enterText(textField(3), '自带电脑');
     await tester.enterText(textField(3), '带书');
 
-    await tester.tap(find.widgetWithText(ChoiceChip, '周三'));
+    await tester.tap(find.byKey(const Key('course-edit-day-3')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ChoiceChip, '周一'));
+    await tester.tap(find.byKey(const Key('course-edit-day-1')));
     await tester.pumpAndSettle();
 
-    await pickSection(tester, dropdownIndex: 0, section: '第3节');
-    await pickSection(tester, dropdownIndex: 0, section: '第1节');
-    await pickSection(tester, dropdownIndex: 1, section: '第2节');
+    await tapStepper(tester, 'course-edit-start-inc');
+    await tapStepper(tester, 'course-edit-end-inc');
+    await tapStepper(tester, 'course-edit-start-dec');
+    await tapStepper(tester, 'course-edit-end-dec');
 
-    await tester.tap(find.widgetWithText(FilterChip, '5'));
+    await tester.tap(find.byKey(const Key('course-edit-week-5')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilterChip, '5'));
+    await tester.tap(find.byKey(const Key('course-edit-week-5')));
     await tester.pumpAndSettle();
 
     await tester.tap(unselectedSwatch().first);
@@ -343,12 +353,9 @@ void main() {
 
     // 逐周勾选（编辑基准为第 1、2 周，点第 5 周是新增）。
     await pumpEdit(tester, '编辑');
-    await tester.tap(find.widgetWithText(FilterChip, '5'));
+    await tester.tap(find.byKey(const Key('course-edit-week-5')));
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<FilterChip>(find.widgetWithText(FilterChip, '5')).selected,
-      isTrue,
-    );
+    expect(find.text('已选 3 周'), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
     expect(find.text('放弃修改？'), findsOneWidget);

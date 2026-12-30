@@ -449,7 +449,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('CourseEditScreen 输入教师等文本不重建周次芯片与颜色区块', (tester) async {
+  testWidgets('CourseEditScreen 输入教师/教室/备注不重建周次、颜色、节次与平台区块', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final database = db.AppDatabase(NativeDatabase.memory());
     addTearDown(database.close);
@@ -487,24 +489,51 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    var chipRebuilds = 0;
+    var isolatedSectionRebuilds = 0;
+    var miniTimetableRebuilds = 0;
+    var saveButtonRebuilds = 0;
+    const isolatedKeyValues = <String>{
+      'course-edit-weeks-section',
+      'course-edit-weeks-wrap',
+      'course-edit-color-section',
+      'course-edit-section-stepper',
+      'course-edit-platform-section',
+    };
     final prevHook = debugOnRebuildDirtyWidget;
     debugOnRebuildDirtyWidget = (element, builtOnce) {
-      if (element.widget is FilterChip || element.widget is ChoiceChip) {
-        chipRebuilds++;
+      final key = element.widget.key;
+      if (key is ValueKey<String>) {
+        if (isolatedKeyValues.contains(key.value) ||
+            key.value.startsWith('course-edit-week-')) {
+          isolatedSectionRebuilds++;
+        }
+        if (key.value == 'course-edit-mini-timetable') {
+          miniTimetableRebuilds++;
+        }
+        if (key.value == 'course-edit-save-button') {
+          saveButtonRebuilds++;
+        }
       }
       prevHook?.call(element, builtOnce);
     };
     addTearDown(() => debugOnRebuildDirtyWidget = prevHook);
 
+    // 仅输入教师与备注时，迷你课表及四个独立区块均零重建；
+    // 首次变脏时保存圆钮点亮（重建 1 次），已脏后继续输入不再重复重建保存钮。
     await tester.enterText(find.byType(TextField).at(1), '李教授');
     await tester.pump();
-    await tester.enterText(find.byType(TextField).at(2), '教二-301');
-    await tester.pump();
+    expect(saveButtonRebuilds, 1);
     await tester.enterText(find.byType(TextField).at(3), '需要带实验手册');
     await tester.pump();
+    expect(isolatedSectionRebuilds, 0);
+    expect(miniTimetableRebuilds, 0);
+    expect(saveButtonRebuilds, 1);
 
-    expect(chipRebuilds, 0);
+    // 输入教室会更新迷你课表 @教室 预览，但周次、颜色、节次、平台与已脏保存钮仍零重建。
+    await tester.enterText(find.byType(TextField).at(2), '教二-301');
+    await tester.pump();
+    expect(isolatedSectionRebuilds, 0);
+    expect(saveButtonRebuilds, 1);
   });
 
   testWidgets('退出 ImportScreen 时释放 importProvider 中暂存的课程状态', (tester) async {

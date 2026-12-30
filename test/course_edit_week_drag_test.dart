@@ -86,12 +86,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('在周次芯片上横向滑动可连续涂抹勾选并触发刻度震动', (tester) async {
+  testWidgets('在周次色带上横向滑动可连续涂抹勾选并触发刻度震动', (tester) async {
     await pumpEdit(tester, weeks: const [1]);
 
-    final w2 = tester.getCenter(find.widgetWithText(FilterChip, '2'));
-    final w3 = tester.getCenter(find.widgetWithText(FilterChip, '3'));
-    final w4 = tester.getCenter(find.widgetWithText(FilterChip, '4'));
+    final w2 = tester.getCenter(find.byKey(const Key('course-edit-week-2')));
+    final w3 = tester.getCenter(find.byKey(const Key('course-edit-week-3')));
+    final w4 = tester.getCenter(find.byKey(const Key('course-edit-week-4')));
 
     final gesture = await tester.startGesture(w2);
     await tester.pump(const Duration(milliseconds: 50));
@@ -104,26 +104,19 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    expect(
-      tester.widget<FilterChip>(find.widgetWithText(FilterChip, '2')).selected,
-      isTrue,
-    );
-    expect(
-      tester.widget<FilterChip>(find.widgetWithText(FilterChip, '3')).selected,
-      isTrue,
-    );
-    expect(
-      tester.widget<FilterChip>(find.widgetWithText(FilterChip, '4')).selected,
-      isTrue,
-    );
+    expect(find.text('已选 4 周'), findsOneWidget);
     expect(haptics.where((t) => t == 'tick').length, greaterThanOrEqualTo(3));
 
-    // 保存成功触发 success 震动
+    // 保存成功触发 success 震动并写入勾选周次
     haptics.clear();
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();
     expect(find.text('首页'), findsOneWidget);
     expect(haptics, contains('success'));
+    final saved = await tester.runAsync(
+      () => CourseRepository(database).getCourse('c1'),
+    );
+    expect(saved?.weeks, [1, 2, 3, 4]);
   });
 
   testWidgets('空名称保存失败触发 error 语义触感', (tester) async {
