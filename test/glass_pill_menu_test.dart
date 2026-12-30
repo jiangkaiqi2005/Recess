@@ -706,4 +706,67 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('展开途中点击当前可见胶囊一次即选中，不误触遮罩关闭', (tester) async {
+    String? picked;
+    await pumpHarness(tester, onSelected: (v) => picked = v);
+
+    await tester.tap(find.byKey(const Key('test-trigger')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 56));
+
+    final pillCenter = tester.getCenter(
+      find.byKey(const ValueKey('glass-pill-item-0')),
+    );
+    await tester.tapAt(pillCenter);
+    await tester.pumpAndSettle();
+
+    expect(picked, 'first');
+    expect(find.text('短项'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('按下可见飞行胶囊后胶囊继续移动，原地短点松手仍选中按下项', (tester) async {
+    String? picked;
+    await pumpHarness(tester, onSelected: (v) => picked = v);
+
+    await tester.tap(find.byKey(const Key('test-trigger')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 56));
+
+    final downCenter = tester.getCenter(
+      find.byKey(const ValueKey('glass-pill-item-0')),
+    );
+    final gesture = await tester.startGesture(downCenter);
+    await tester.pump(const Duration(milliseconds: 48));
+    final upPillCenter = tester.getCenter(
+      find.byKey(const ValueKey('glass-pill-item-0')),
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      (upPillCenter - downCenter).distance,
+      greaterThan(10.0),
+      reason: '本用例必须覆盖按下与松手之间胶囊明显移动的场景',
+    );
+    expect(picked, 'first');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('菜单展开早期点击锚点本身只收起菜单，不误选压在锚点上的胶囊', (tester) async {
+    String? picked;
+    await pumpHarness(tester, onSelected: (v) => picked = v);
+
+    await tester.tap(find.byKey(const Key('test-trigger')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+
+    await tester.tapAt(tester.getCenter(find.byKey(const Key('test-trigger'))));
+    await tester.pumpAndSettle();
+
+    expect(picked, isNull);
+    expect(find.text('短项'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

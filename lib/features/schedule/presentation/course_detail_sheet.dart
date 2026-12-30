@@ -800,7 +800,8 @@ class _CourseDetailOverlayState extends State<_CourseDetailOverlay>
                         child: bodyWidget,
                       ),
                       footer: IgnorePointer(
-                        ignoring: visuals.footerButtonsOpacity < 0.5,
+                        // 与淡入起点对齐：按钮一旦可见即可点，避免透明度 0.5 前吞掉点击。
+                        ignoring: visuals.footerButtonsOpacity <= 0.0,
                         child: Opacity(
                           opacity: visuals.footerButtonsOpacity,
                           child: footerWidget,

@@ -72,6 +72,24 @@ class PillMenuLayout {
   /// 在进度 [progress]（0 = 锚点中心，1 = 目标位置）下第 [index] 颗胶囊的平移偏移。
   Offset translationAt(int index, double progress) =>
       originOffsets[index] * (1.0 - progress);
+
+  /// 第 [index] 颗胶囊在进度 [progress] 下的实时视觉外框（含入场与悬停缩放）。
+  /// 与 [_PillMenuLayoutDelegate] 的平移摆放及 [_SpringGlassPill] 的中心缩放一致。
+  Rect visualRectAt(
+    int index,
+    double progress, {
+    double hoverScale = 1.0,
+  }) {
+    final target = itemRects[index];
+    final center = target.center + translationAt(index, progress);
+    final enterScale = ui.lerpDouble(0.5, 1.0, progress)!.clamp(0.4, 1.15);
+    final scale = enterScale * hoverScale;
+    return Rect.fromCenter(
+      center: center,
+      width: target.width * scale,
+      height: target.height * scale,
+    );
+  }
 }
 
 /// 胶囊底色（与菜单渲染保持一致，供页面生长转场无缝衔接）。
@@ -79,6 +97,27 @@ Color glassPillSurfaceColor(Brightness brightness) {
   return brightness == Brightness.dark
       ? const Color(0xF51A2231)
       : const Color(0xFAFFFFFF);
+}
+
+/// 胶囊当前真实绘制的不透明度：命中判定与画面渲染共用，避免「可见点不中 / 透明可误触」。
+double _computeGlassPillOpacity({
+  required double opacityProgress,
+  required double spatialProgress,
+  required bool reduceMotion,
+  required bool closing,
+  required bool selected,
+  required bool handoffHidden,
+}) {
+  final baseOpacity = AppMotion.effectsCurve
+      .transform(opacityProgress.clamp(0.0, 1.0))
+      .clamp(0.0, 1.0);
+  if (handoffHidden) return 0.0;
+  if (reduceMotion || selected) return 1.0;
+  if (closing) {
+    final spatialFade = (spatialProgress / 0.35).clamp(0.0, 1.0);
+    return math.min(baseOpacity, spatialFade).clamp(0.0, 1.0);
+  }
+  return baseOpacity;
 }
 
 /// 构建单颗胶囊内部内容（图标/彩色圆片 + 文本），供菜单项与页面生长起点淡出共用。
@@ -943,6 +982,8 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
   int? _hoveredIndex;
   int? _selectedIndex;
   int? _activePointerId;
+  int? _downPillIndex;
+  Offset? _downPosition;
   bool _downOnBarrier = false;
   bool _downOnAnchor = false;
   bool _closing = false;
@@ -1087,37 +1128,68 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
     _setHovered(null);
   }
 
+  /// 胶囊当前帧实际画在屏幕上的全局矩形（跟随弹簧平移与缩放），供命中测试使用。
+  Rect? _pillVisualGlobalRect(int index) {
+    final layout = _measuredLayoutBox.layout ?? _fallbackLayout;
+    if (layout == null) return null;
+    final reduceMotion = AppMotion.reduceMotion(context);
+    final p = reduceMotion ? 1.0 : _pillControllers[index].value;
+    final hoverScale = reduceMotion ? 1.0 : _hoverControllers[index].value;
+    final localRect = layout.visualRectAt(
+      index,
+      p,
+      hoverScale: hoverScale,
+    );
+    final overlayBox = context.findRenderObject() as RenderBox?;
+    if (overlayBox != null && overlayBox.hasSize) {
+      return localRect.shift(overlayBox.localToGlobal(Offset.zero));
+    }
+    return localRect;
+  }
+
+  /// 选中胶囊交棒给页面生长转场的锚点：跟随当前动画中心，保留未缩放的测量宽高（高 52 dp）。
   Rect? _pillGlobalRect(int index) {
-    // 优先读取 CustomMultiChildLayout 测出的未缩放目标矩形，避免悬停 1.04 缩放造成约 2% 偏移。
-    final measured = _measuredLayoutBox.layout?.itemRects[index];
-    if (measured != null) {
-      final overlayBox = context.findRenderObject() as RenderBox?;
-      if (overlayBox != null && overlayBox.hasSize) {
-        return measured.shift(overlayBox.localToGlobal(Offset.zero));
-      }
-      return measured;
-    }
-    final box = _itemKeys[index].currentContext?.findRenderObject() as RenderBox?;
-    if (box != null && box.hasSize) {
-      return box.localToGlobal(Offset.zero) & box.size;
-    }
-    return _fallbackLayout?.itemRects[index];
+    final visual = _pillVisualGlobalRect(index);
+    if (visual == null) return null;
+    final layout = _measuredLayoutBox.layout ?? _fallbackLayout;
+    if (layout == null) return visual;
+    final target = layout.itemRects[index];
+    return Rect.fromCenter(
+      center: visual.center,
+      width: target.width,
+      height: target.height,
+    );
+  }
+
+  double _pillOpacity(int index) {
+    final reduceMotion = AppMotion.reduceMotion(context);
+    return _computeGlassPillOpacity(
+      opacityProgress: _opacityControllers[index].value,
+      spatialProgress: reduceMotion ? 1.0 : _pillControllers[index].value,
+      reduceMotion: reduceMotion,
+      closing: _closing,
+      selected: _selectedIndex == index,
+      handoffHidden: _handoffToPage && _selectedIndex == index,
+    );
   }
 
   int? _hitTest(Offset globalPos) {
-    final layout = _measuredLayoutBox.layout ?? _fallbackLayout;
-    if (layout == null) return null;
+    // 浮起触发副本绘制在胶囊列表之上，锚点矩形内的触点归锚点自身处理。
+    if (widget.anchorRect.contains(globalPos)) return null;
+    var bestIndex = -1;
+    var bestDistanceSq = double.infinity;
     for (var i = 0; i < widget.items.length; i++) {
-      // 展开未到位前按目标矩形命中，避免首帧停在锚点中心时误选中胶囊。
-      final Rect rect;
-      if (_pillControllers[i].value >= 0.85) {
-        rect = _pillGlobalRect(i) ?? layout.itemRects[i];
-      } else {
-        rect = layout.itemRects[i];
+      if (_pillOpacity(i) <= 0.05) continue;
+      final rect = _pillVisualGlobalRect(i);
+      if (rect == null || !rect.inflate(4).contains(globalPos)) continue;
+      // 飞行途中胶囊彼此重叠时，选中心离触点最近的一颗，避免误选边缘擦到的相邻项。
+      final distanceSq = (rect.center - globalPos).distanceSquared;
+      if (distanceSq < bestDistanceSq) {
+        bestDistanceSq = distanceSq;
+        bestIndex = i;
       }
-      if (rect.inflate(4).contains(globalPos)) return i;
     }
-    return null;
+    return bestIndex < 0 ? null : bestIndex;
   }
 
   void _setHovered(int? next) {
@@ -1174,6 +1246,8 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
         _closing = true;
         _selectedIndex = index;
         _activePointerId = null;
+        _downPillIndex = null;
+        _downPosition = null;
         _cancelAllStaggers();
         widget.onClosed(item.value);
         return;
@@ -1196,6 +1270,8 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
     _selectedIndex = selectedIndex;
     _handoffToPage = handoffToPage;
     _activePointerId = null;
+    _downPillIndex = null;
+    _downPosition = null;
     _cancelAllStaggers();
 
     if (!mounted || AppMotion.reduceMotion(context)) {
@@ -1322,17 +1398,19 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
         onPointerDown: (event) {
           if (!mounted || _closing || _activePointerId != null) return;
           _activePointerId = event.pointer;
-          if (widget.anchorRect.inflate(4).contains(event.position)) {
-            _downOnAnchor = true;
-            _downOnBarrier = false;
-            return;
-          }
-          _downOnAnchor = false;
+          _downPosition = event.position;
+          _downPillIndex = null;
           final hit = _hitTest(event.position);
           if (hit != null) {
+            _downOnAnchor = false;
             _downOnBarrier = false;
+            _downPillIndex = hit;
             _setHovered(hit);
+          } else if (widget.anchorRect.inflate(4).contains(event.position)) {
+            _downOnAnchor = true;
+            _downOnBarrier = false;
           } else {
+            _downOnAnchor = false;
             _downOnBarrier = true;
           }
         },
@@ -1348,16 +1426,26 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
         },
         onPointerUp: (event) {
           if (!mounted || _closing || event.pointer != _activePointerId) return;
-          _activePointerId = null;
           final wasBarrier = _downOnBarrier;
           final wasAnchor = _downOnAnchor;
+          final downPillIndex = _downPillIndex;
+          final downPosition = _downPosition;
+          _activePointerId = null;
           _downOnAnchor = false;
           _downOnBarrier = false;
+          _downPillIndex = null;
+          _downPosition = null;
           if (wasBarrier) {
             _dismiss(null);
             return;
           }
-          final hit = _hitTest(event.position);
+          // 短点锁定在按下时的胶囊（与 TapGestureRecognizer 一致）：即使胶囊在
+          // 按下→抬起之间继续飞行，也不会因松手位置重新命中落空或落到相邻胶囊。
+          final isTap = downPosition == null ||
+              (event.position - downPosition).distance <= kTouchSlop;
+          final hit = isTap && downPillIndex != null
+              ? downPillIndex
+              : _hitTest(event.position);
           if (hit != null) {
             _select(hit);
           } else if (wasAnchor &&
@@ -1373,6 +1461,8 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
           _activePointerId = null;
           _downOnAnchor = false;
           _downOnBarrier = false;
+          _downPillIndex = null;
+          _downPosition = null;
           _setHovered(null);
         },
         child: Stack(
@@ -1557,21 +1647,14 @@ class _SpringGlassPill<T> extends StatelessWidget {
         final enterScale = ui.lerpDouble(0.5, 1.0, p)!.clamp(0.4, 1.15);
         final scale = enterScale * hoverScale;
 
-        final baseOpacity = AppMotion.effectsCurve
-            .transform(opacityAnimation.value.clamp(0.0, 1.0))
-            .clamp(0.0, 1.0);
-        final double opacity;
-        if (handoffHidden) {
-          // 选中胶囊已交棒给 MorphPageRoute 在原地起长，菜单副本立刻隐藏避免重叠。
-          opacity = 0.0;
-        } else if (reduceMotion || selected) {
-          opacity = 1.0;
-        } else if (closing) {
-          final spatialFade = (p / 0.35).clamp(0.0, 1.0);
-          opacity = math.min(baseOpacity, spatialFade).clamp(0.0, 1.0);
-        } else {
-          opacity = baseOpacity;
-        }
+        final opacity = _computeGlassPillOpacity(
+          opacityProgress: opacityAnimation.value,
+          spatialProgress: p,
+          reduceMotion: reduceMotion,
+          closing: closing,
+          selected: selected,
+          handoffHidden: handoffHidden,
+        );
 
         return Opacity(
           opacity: opacity,
