@@ -17,6 +17,7 @@ import 'package:recess/features/course/domain/unsaved_course_changes.dart';
 import 'package:recess/features/course/presentation/course_platform_display.dart';
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/course_palette_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 class CourseEditScreen extends ConsumerStatefulWidget {
@@ -575,11 +576,13 @@ class _ColorSelector extends ConsumerWidget {
     final colorValue =
         ref.watch(courseFormProvider.select((c) => c.colorValue));
     final theme = Theme.of(context);
-    final displayColor = AppConstants.courseDisplayColor(colorValue);
+    final paletteStyle = ref.watch(coursePaletteStyleProvider);
+    final displayColor =
+        AppConstants.courseDisplayColor(colorValue, style: paletteStyle);
     return Wrap(
       spacing: 10,
       runSpacing: 10,
-      children: AppConstants.coursePalette.map((c) {
+      children: AppConstants.courseSwatchPalette(paletteStyle).map((c) {
         final selected = displayColor == c;
         return TactilePress(
           pressedScale: 0.88,
@@ -587,7 +590,9 @@ class _ColorSelector extends ConsumerWidget {
             customBorder: const CircleBorder(),
             onTap: () {
               AppHaptics.tick();
-              ref.read(courseFormProvider.notifier).setColor(c);
+              if (!selected) {
+                ref.read(courseFormProvider.notifier).setColor(c);
+              }
             },
             child: SpringValueBuilder(
               target: selected ? 1.12 : 1.0,
@@ -601,6 +606,7 @@ class _ColorSelector extends ConsumerWidget {
                   color: Color(AppConstants.courseDisplayColor(
                     c,
                     dark: theme.brightness == Brightness.dark,
+                    style: paletteStyle,
                   )),
                   shape: BoxShape.circle,
                   border: selected

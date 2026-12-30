@@ -10,6 +10,7 @@ import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/features/course/domain/course_clock.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/course_palette_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 /// Android 桌面小组件的 Dart 桥接层。
@@ -38,7 +39,7 @@ class WidgetService {
   Timer? _debounce;
 
   /// 只引用课表已有的不可变快照，避免常驻两份整学期 JSON。
-  (DateTime, Semester, List<Course>, Map<int, SectionTime>)? _lastSync;
+  (DateTime, Semester, List<Course>, Map<int, SectionTime>, CoursePaletteStyle)? _lastSync;
 
   WidgetService(this._ref, {DateTime Function()? now})
     : _now = now ?? DateTime.now;
@@ -74,9 +75,10 @@ class WidgetService {
         return;
       }
       final sectionTimes = _ref.read(sectionTimesProvider);
+      final paletteStyle = _ref.read(coursePaletteStyleProvider);
       final now = _now();
       final today = DateTime(now.year, now.month, now.day);
-      final inputs = (today, semester, all, sectionTimes);
+      final inputs = (today, semester, all, sectionTimes, paletteStyle);
       if (_lastSync == inputs) return;
 
       final normalized = normalizeSemesterWeeks(semester);
@@ -92,7 +94,11 @@ class WidgetService {
         final dayIdx = course.dayOfWeek - 1;
         if (dayIdx < 0 || dayIdx >= 7 || course.weeks.isEmpty) continue;
         coursesByDay[dayIdx].add(
-          _PreparedCourse(course, CourseClock(course, sectionTimes)),
+          _PreparedCourse(
+            course,
+            CourseClock(course, sectionTimes),
+            paletteStyle,
+          ),
         );
       }
 
@@ -141,12 +147,19 @@ class _PreparedCourse {
   final int color;
   final int colorDark;
 
-  _PreparedCourse(this.course, CourseClock clock)
+  _PreparedCourse(this.course, CourseClock clock, CoursePaletteStyle paletteStyle)
       : start = clock.start,
         end = clock.end,
         weeks = course.weeks.toSet(),
-        color = AppConstants.courseDisplayColor(course.colorValue),
-        colorDark = AppConstants.courseDisplayColor(course.colorValue, dark: true);
+        color = AppConstants.courseDisplayColor(
+          course.colorValue,
+          style: paletteStyle,
+        ),
+        colorDark = AppConstants.courseDisplayColor(
+          course.colorValue,
+          dark: true,
+          style: paletteStyle,
+        );
 }
 
 class _Occurrence {
