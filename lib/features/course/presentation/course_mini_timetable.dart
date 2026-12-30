@@ -13,6 +13,7 @@ import 'package:recess/features/course/application/course_form_provider.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/course_palette_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 const double _miniGridHeight = 152.0;
@@ -104,9 +105,17 @@ class CourseMiniTimetableCard extends ConsumerWidget {
         isDark ? const Color(0x14EDF2FC) : const Color(0x13182033);
     final peerTextColor =
         isDark ? const Color(0x70EDF2FC) : const Color(0x6B182033);
-    final selectedInk = courseTintedInkColor(colorValue, dark: isDark);
-    final liveDisplayColor =
-        courseCardColor(Color(colorValue), theme.brightness);
+    final paletteStyle = ref.watch(coursePaletteStyleProvider);
+    final selectedInk = courseTintedInkColor(
+      colorValue,
+      dark: isDark,
+      style: paletteStyle,
+    );
+    final liveDisplayColor = courseCardColor(
+      Color(colorValue),
+      theme.brightness,
+      paletteStyle: paletteStyle,
+    );
 
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 2, 12, 12),

@@ -9,6 +9,7 @@ import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
 import 'package:recess/features/notification/application/reminder_settings_provider.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/course_palette_provider.dart';
 import 'package:recess/features/settings/application/haptics_settings_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'package:recess/features/settings/application/theme_mode_provider.dart';
@@ -124,6 +125,7 @@ class _AppEffectsState extends ConsumerState<_AppEffects>
     ref.listen(activeSemesterProvider, (_, __) => _onDataChanged());
     ref.listen(scheduleCoursesProvider, (_, __) => _onDataChanged());
     ref.listen(sectionTimesProvider, (_, __) => _onDataChanged());
+    ref.listen(coursePaletteStyleProvider, (_, __) => _service?.scheduleUpdate());
     ref.listen(reminderSettingsProvider, (prev, next) {
       _onDataChanged(forceCancelReminder: prev?.enabled == true && !next.enabled);
     });

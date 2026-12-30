@@ -1,3 +1,6 @@
+/// 课程配色方案：经典原色（默认）或蓝染和色。
+enum CoursePaletteStyle { classic, nippon }
+
 /// 应用级常量与默认节次时间表（示例，可按学校自定义）。
 class AppConstants {
   static const appName = 'recess';
@@ -68,20 +71,90 @@ class AppConstants {
     0xFFF08C7C,
   ];
 
-  /// 新旧色板共用的索引；旧十色仅在显示时按原索引循环映射到八色。
+  /// 蓝染和色浅色八色，也是蓝染模式下写入课程的颜色标识。
+  static const List<int> _nipponCoursePalette = [
+    0xFF40709D,
+    0xFF9B5C4F,
+    0xFF38776F,
+    0xFF70659C,
+    0xFF836935,
+    0xFF995875,
+    0xFF59744D,
+    0xFF7E685A,
+  ];
+
+  static const List<int> _courseNipponDarkPalette = [
+    0xFF446E96,
+    0xFF955C50,
+    0xFF3E746D,
+    0xFF6D6595,
+    0xFF7F683A,
+    0xFF945972,
+    0xFF59724E,
+    0xFF7B675B,
+  ];
+
+  /// 经典十八色（旧十色 + 现行八色）到蓝染槽位的显式映射，仅显示时解析。
+  static const Map<int, int> _nipponSlotByLegacyColor = {
+    0xFF5B8DEF: 0,
+    0xFF3FBFA8: 2,
+    0xFFF2A25C: 1,
+    0xFF9B8AFB: 3,
+    0xFFEF6E8D: 5,
+    0xFF4FA3E3: 0,
+    0xFFE8BE50: 4,
+    0xFF63C98D: 6,
+    0xFFC08CE8: 3,
+    0xFFF08C7C: 1,
+    0xFF4399F1: 0,
+    0xFF4BA89A: 2,
+    0xFFE3753F: 1,
+    0xFF7C83E7: 3,
+    0xFFE36679: 5,
+    0xFF46A4C1: 0,
+    0xFFB28C6D: 7,
+    0xFF53A88D: 6,
+  };
+
+  /// 编辑页色样列表：nippon 返回蓝染浅色八色，classic 返回经典八色。
+  static List<int> courseSwatchPalette(CoursePaletteStyle style) =>
+      switch (style) {
+        CoursePaletteStyle.classic => coursePalette,
+        CoursePaletteStyle.nippon => _nipponCoursePalette,
+      };
+
+  /// 新旧色板共用的索引；经典模式下旧十色仅在显示时按原索引循环映射到八色。
   /// 自定义颜色返回 null，不更改数据库或备份里的原始值。
-  static int? coursePaletteIndex(int value) {
-    final index = coursePalette.indexOf(value);
-    if (index >= 0) return index;
-    final legacyIndex = _legacyCoursePalette.indexOf(value);
-    return legacyIndex < 0 ? null : legacyIndex % coursePalette.length;
+  static int? coursePaletteIndex(
+    int value, {
+    CoursePaletteStyle style = CoursePaletteStyle.classic,
+  }) {
+    switch (style) {
+      case CoursePaletteStyle.nippon:
+        final index = _nipponCoursePalette.indexOf(value);
+        return index >= 0 ? index : _nipponSlotByLegacyColor[value];
+      case CoursePaletteStyle.classic:
+        final index = coursePalette.indexOf(value);
+        if (index >= 0) return index;
+        final legacyIndex = _legacyCoursePalette.indexOf(value);
+        return legacyIndex < 0 ? null : legacyIndex % coursePalette.length;
+    }
   }
 
-  /// 解析主题下的最终显示色；冻结色值不再二次柔化，自定义颜色原样返回。
-  static int courseDisplayColor(int value, {bool dark = false}) {
-    final index = coursePaletteIndex(value);
+  /// 解析所选方案与主题下的最终显示色；冻结色值不再二次柔化，自定义颜色原样返回。
+  static int courseDisplayColor(
+    int value, {
+    bool dark = false,
+    CoursePaletteStyle style = CoursePaletteStyle.classic,
+  }) {
+    final index = coursePaletteIndex(value, style: style);
     if (index == null) return value;
-    return (dark ? _courseDarkPalette : coursePalette)[index];
+    return switch (style) {
+      CoursePaletteStyle.classic =>
+        (dark ? _courseDarkPalette : coursePalette)[index],
+      CoursePaletteStyle.nippon =>
+        (dark ? _courseNipponDarkPalette : _nipponCoursePalette)[index],
+    };
   }
 
   /// 按序取色：导入课表时给相邻课程分配不同的柔和色。

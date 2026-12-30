@@ -5,6 +5,7 @@ import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/course_palette_provider.dart';
 
 /// 课程搜索：按名称/教师/教室模糊匹配激活学期全部课程。
 /// 返回选中课程（null 表示取消搜索），由调用方决定后续动作。
@@ -62,15 +63,16 @@ class CourseSearchDelegate extends SearchDelegate<Course?> {
   }
 }
 
-class _ResultTile extends StatelessWidget {
+class _ResultTile extends ConsumerWidget {
   final Course course;
   final VoidCallback onTap;
 
   const _ResultTile({required this.course, required this.onTap});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final paletteStyle = ref.watch(coursePaletteStyleProvider);
     return ListTile(
       leading: Container(
         width: 12,
@@ -79,6 +81,7 @@ class _ResultTile extends StatelessWidget {
           color: Color(AppConstants.courseDisplayColor(
             course.colorValue,
             dark: theme.brightness == Brightness.dark,
+            style: paletteStyle,
           )),
           borderRadius: BorderRadius.circular(3),
         ),

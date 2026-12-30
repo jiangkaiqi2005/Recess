@@ -7,14 +7,19 @@ import 'package:recess/core/constants/app_constants.dart';
 final Map<int, Color> _customCourseColorCache = <int, Color>{};
 
 /// 解析课程卡片在白字场景下的填充色：
-/// - 内置八色与兼容旧十色直接使用冻结的主题色值（见 `AppConstants.courseDisplayColor`）；
+/// - 所选方案色板与兼容旧色直接使用冻结的主题色值（见 `AppConstants.courseDisplayColor`）；
 /// - 自定义 ARGB 保留白字可读性处理（压暗至对纯白对比度 ≥ 3:1，深色模式再适度压暗）并缓存结果。
-Color courseCardColor(Color base, Brightness brightness) {
+Color courseCardColor(
+  Color base,
+  Brightness brightness, {
+  CoursePaletteStyle paletteStyle = CoursePaletteStyle.classic,
+}) {
   final value = base.toARGB32();
-  if (AppConstants.coursePaletteIndex(value) != null) {
+  if (AppConstants.coursePaletteIndex(value, style: paletteStyle) != null) {
     return Color(AppConstants.courseDisplayColor(
       value,
       dark: brightness == Brightness.dark,
+      style: paletteStyle,
     ));
   }
   final cacheKey = (value << 1) | (brightness == Brightness.dark ? 1 : 0);

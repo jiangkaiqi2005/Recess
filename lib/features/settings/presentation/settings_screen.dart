@@ -5,7 +5,9 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/haptics/app_haptics.dart';
+import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/fluid_bottom_sheet.dart';
 import 'package:recess/data/repositories/backup_repository.dart';
@@ -13,6 +15,7 @@ import 'package:recess/features/notification/application/notification_service.da
 import 'package:recess/features/notification/application/reminder_settings_provider.dart';
 import 'package:recess/features/update/application/app_update_controller.dart';
 import 'package:recess/features/update/presentation/update_dialog.dart';
+import '../application/course_palette_provider.dart';
 import '../application/haptics_settings_provider.dart';
 import '../application/theme_mode_provider.dart';
 import 'section_time_editor.dart';
@@ -33,6 +36,7 @@ class SettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(themeModeProvider);
+    final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final hapticsEnabled = ref.watch(hapticsEnabledProvider);
     final reminder = ref.watch(reminderSettingsProvider);
     final appUpdate = ref.watch(appUpdateControllerProvider);
@@ -53,6 +57,13 @@ class SettingsScreen extends ConsumerWidget {
             onChanged: (next) {
               AppHaptics.tick();
               ref.read(themeModeProvider.notifier).setThemeMode(next);
+            },
+          ),
+          _CoursePaletteCard(
+            style: paletteStyle,
+            onChanged: (next) {
+              AppHaptics.tick();
+              ref.read(coursePaletteStyleProvider.notifier).setStyle(next);
             },
           ),
           SwitchListTile(
@@ -450,6 +461,131 @@ class _AppearanceCard extends StatelessWidget {
                 selected: {mode},
                 showSelectedIcon: false,
                 onSelectionChanged: (selection) => onChanged(selection.first),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 课程配色选择：经典原色或蓝染和色，下方仅展示八色实色预览。
+class _CoursePaletteCard extends StatelessWidget {
+  final CoursePaletteStyle style;
+  final ValueChanged<CoursePaletteStyle> onChanged;
+
+  const _CoursePaletteCard({required this.style, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final swatches = AppConstants.courseSwatchPalette(style);
+
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(
+                    Icons.palette_outlined,
+                    size: 20,
+                    color: theme.colorScheme.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('课程配色', style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 2),
+                      Text(
+                        style == CoursePaletteStyle.nippon
+                            ? '蓝染和色 · 传统染织低饱和色，白字更清晰'
+                            : '经典原色 · 保留当前默认配色',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<CoursePaletteStyle>(
+                segments: const [
+                  ButtonSegment(
+                    value: CoursePaletteStyle.classic,
+                    label: Text('经典原色'),
+                  ),
+                  ButtonSegment(
+                    value: CoursePaletteStyle.nippon,
+                    label: Text('蓝染和色'),
+                  ),
+                ],
+                selected: {style},
+                showSelectedIcon: false,
+                onSelectionChanged: (selection) => onChanged(selection.first),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ExcludeSemantics(
+              child: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? AppColors.backgroundDark
+                      : AppColors.backgroundLight,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    for (var i = 0; i < swatches.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 4),
+                      Expanded(
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 26),
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Color(AppConstants.courseDisplayColor(
+                              swatches[i],
+                              dark: isDark,
+                              style: style,
+                            )),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Aa',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ],

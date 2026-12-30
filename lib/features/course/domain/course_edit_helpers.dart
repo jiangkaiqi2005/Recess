@@ -20,6 +20,24 @@ const List<String> coursePaletteNames = [
   '翡翠绿',
 ];
 
+/// 蓝染和色八色板的中文色名，顺序与蓝染八色一一对应。
+const List<String> courseNipponPaletteNames = [
+  '群青蓝',
+  '赤陶棕',
+  '松青绿',
+  '藤蔓紫',
+  '秋栗黄',
+  '梅紫红',
+  '苔藓绿',
+  '暖褐棕',
+];
+
+/// 返回指定配色方案对应的 8 个中文色名。
+List<String> coursePaletteNamesFor(CoursePaletteStyle style) => switch (style) {
+      CoursePaletteStyle.classic => coursePaletteNames,
+      CoursePaletteStyle.nippon => courseNipponPaletteNames,
+    };
+
 const List<int> _courseInkLight = [
   0xFF1D67B8,
   0xFF1E7366,
@@ -42,23 +60,34 @@ const List<int> _courseInkDark = [
   0xFF82D9BC,
 ];
 
-/// 解析颜色对应的展示名称；新旧色板自动映射到八色名，自定义 ARGB 返回「自定义」。
-String courseColorName(int colorValue) {
-  final index = AppConstants.coursePaletteIndex(colorValue);
+/// 解析颜色对应的展示名称；当前配色方案下的新旧色自动映射，自定义 ARGB 返回「自定义」。
+String courseColorName(
+  int colorValue, {
+  CoursePaletteStyle style = CoursePaletteStyle.classic,
+}) {
+  final index = AppConstants.coursePaletteIndex(colorValue, style: style);
   if (index == null) return '自定义';
-  return coursePaletteNames[index];
+  return coursePaletteNamesFor(style)[index];
 }
 
 /// 解析当前课程色在浅/深底面上的高对比柔底文字色（用于选中星期与周次色带数字）。
 ///
-/// 内置八色（含旧十色映射）采用调校好的高对比色值；自定义 ARGB 会保证相对
+/// 经典八色（含旧十色映射）采用调校好的高对比色值；蓝染和色与自定义 ARGB 保证相对
 /// 浅色白底或深色暗底至少 4.5:1 的可读对比度。
-Color courseTintedInkColor(int colorValue, {required bool dark}) {
-  final index = AppConstants.coursePaletteIndex(colorValue);
-  if (index != null) {
-    return Color((dark ? _courseInkDark : _courseInkLight)[index]);
+Color courseTintedInkColor(
+  int colorValue, {
+  required bool dark,
+  CoursePaletteStyle style = CoursePaletteStyle.classic,
+}) {
+  if (style == CoursePaletteStyle.classic) {
+    final index = AppConstants.coursePaletteIndex(colorValue, style: style);
+    if (index != null) {
+      return Color((dark ? _courseInkDark : _courseInkLight)[index]);
+    }
   }
-  final opaque = Color(colorValue).withAlpha(0xFF);
+  final resolved =
+      AppConstants.courseDisplayColor(colorValue, dark: dark, style: style);
+  final opaque = Color(resolved).withAlpha(0xFF);
   final background = dark ? AppColors.surfaceDark : AppColors.surfaceLight;
   var hsl = HSLColor.fromColor(opaque);
   if (dark && hsl.lightness < 0.68) {
@@ -79,8 +108,14 @@ Color courseTintedInkColor(int colorValue, {required bool dark}) {
 }
 
 /// 解析当前课程色的柔和底色（用于连续周次色带填充）。
-Color courseSoftTintColor(int colorValue, {required bool dark}) {
-  final display = Color(AppConstants.courseDisplayColor(colorValue, dark: dark));
+Color courseSoftTintColor(
+  int colorValue, {
+  required bool dark,
+  CoursePaletteStyle style = CoursePaletteStyle.classic,
+}) {
+  final display = Color(
+    AppConstants.courseDisplayColor(colorValue, dark: dark, style: style),
+  );
   return display.withAlpha(dark ? 66 : 36);
 }
 

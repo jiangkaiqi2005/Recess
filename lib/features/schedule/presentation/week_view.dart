@@ -29,6 +29,7 @@ import 'package:recess/features/schedule/domain/today_zoom_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_anchor_registry.dart';
 import 'package:recess/features/schedule/presentation/schedule_zoom_controller.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/course_palette_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'course_detail_sheet.dart';
 
@@ -263,6 +264,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
 
   @override
   Widget build(BuildContext context) {
+    final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final courseIndexAsync = ref.watch(courseWeekIndexProvider);
     final sectionTimes = ref.watch(sectionTimesProvider);
     final maxTimedSection = ref.watch(maxTimedSectionProvider);
@@ -299,7 +301,8 @@ class _WeekViewState extends ConsumerState<WeekView> {
           zoomController: widget.zoomController,
           onTapDay: widget.onTapDayHeader,
         ),
-        if (weekFullWeek.isNotEmpty) _AllDayRow(courses: weekFullWeek),
+        if (weekFullWeek.isNotEmpty)
+          _AllDayRow(courses: weekFullWeek, paletteStyle: paletteStyle),
         Expanded(
           // 当前学期（上游）失败时不能当作无课程：同样进入失败重试状态。
           child: semesterAsync.hasError && !semesterAsync.isLoading
@@ -375,6 +378,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
                             isCurrentWeek: isCurrentWeek,
                             todayWeekday: todayWeekday,
                             pageIndex: pageIndex,
+                            paletteStyle: paletteStyle,
                           );
                         },
                       );
@@ -390,6 +394,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
                       isCurrentWeek: isCurrentWeek,
                       todayWeekday: todayWeekday,
                       pageIndex: pageIndex,
+                      paletteStyle: paletteStyle,
                     );
                   },
                 ),
@@ -422,8 +427,9 @@ class _WeekViewState extends ConsumerState<WeekView> {
     required bool isCurrentWeek,
     required int todayWeekday,
     required int pageIndex,
+    required CoursePaletteStyle paletteStyle,
   }) {
-    final cardStyle = CourseCardStyle.of(context);
+    final cardStyle = CourseCardStyle.of(context, paletteStyle: paletteStyle);
     final zoomController = widget.zoomController;
 
     void handleTapCourse(
@@ -585,7 +591,11 @@ class _WeekViewState extends ConsumerState<WeekView> {
     final brightness = Theme.of(context).brightness;
     final isDark = brightness == Brightness.dark;
     final radius = isWideCard ? _wideCardBorderRadius : _cardBorderRadius;
-    final baseColor = courseCardColor(Color(course.colorValue), brightness);
+    final baseColor = courseCardColor(
+      Color(course.colorValue),
+      brightness,
+      paletteStyle: cardStyle.paletteStyle,
+    );
     final displayColor = isWideCard && status == CourseStatus.done
         ? desaturateCourseColor(baseColor, brightness)
         : baseColor;
@@ -976,7 +986,8 @@ class _LiveTodayColumnState extends State<_LiveTodayColumn> {
 /// 星期表头下方的全天行：本周的整周课各占一条横跨 7 列的色条。
 class _AllDayRow extends StatelessWidget {
   final List<FullWeekCourse> courses;
-  const _AllDayRow({required this.courses});
+  final CoursePaletteStyle paletteStyle;
+  const _AllDayRow({required this.courses, required this.paletteStyle});
 
   @override
   Widget build(BuildContext context) {
@@ -1008,7 +1019,11 @@ class _AllDayRow extends StatelessWidget {
             child: Column(
               children: [
                 for (final c in courses)
-                  _AllDayCourseBar(key: ValueKey('all-day-${c.id}'), course: c),
+                  _AllDayCourseBar(
+                    key: ValueKey('all-day-${c.id}'),
+                    course: c,
+                    paletteStyle: paletteStyle,
+                  ),
               ],
             ),
           ),
@@ -1021,7 +1036,12 @@ class _AllDayRow extends StatelessWidget {
 /// 全天行中的单条整周课色条：按下缩到 0.97，松手从当前缩放矩形长成详情，展开期间原条隐藏。
 class _AllDayCourseBar extends StatefulWidget {
   final FullWeekCourse course;
-  const _AllDayCourseBar({super.key, required this.course});
+  final CoursePaletteStyle paletteStyle;
+  const _AllDayCourseBar({
+    super.key,
+    required this.course,
+    required this.paletteStyle,
+  });
 
   @override
   State<_AllDayCourseBar> createState() => _AllDayCourseBarState();
@@ -1097,7 +1117,11 @@ class _AllDayCourseBarState extends State<_AllDayCourseBar> {
     if (rect == null) return null;
     final theme = Theme.of(context);
     final course = widget.course;
-    final color = courseCardColor(Color(course.colorValue), theme.brightness);
+    final color = courseCardColor(
+      Color(course.colorValue),
+      theme.brightness,
+      paletteStyle: widget.paletteStyle,
+    );
     return PageMorphAnchor(
       rect: rect,
       backgroundColor: color,
@@ -1143,7 +1167,11 @@ class _AllDayCourseBarState extends State<_AllDayCourseBar> {
     final bar = DecoratedBox(
       key: _innerKey,
       decoration: BoxDecoration(
-        color: courseCardColor(Color(c.colorValue), theme.brightness),
+        color: courseCardColor(
+          Color(c.colorValue),
+          theme.brightness,
+          paletteStyle: widget.paletteStyle,
+        ),
         borderRadius: BorderRadius.circular(6),
       ),
       child: FullWeekBarContent(course: c),
@@ -1671,6 +1699,7 @@ class _DayColumnState extends State<_DayColumn> {
     final baseColor = courseCardColor(
       Color(target.colorValue),
       widget.cardStyle.brightness,
+      paletteStyle: widget.cardStyle.paletteStyle,
     );
     final color = isWide && status == CourseStatus.done
         ? desaturateCourseColor(baseColor, widget.cardStyle.brightness)
@@ -1692,7 +1721,10 @@ class _DayColumnState extends State<_DayColumn> {
           : CourseCardNarrowContent(
               course: target,
               cardHeight: rect.height,
-              style: CourseCardStyle.of(ctx),
+              style: CourseCardStyle.of(
+                ctx,
+                paletteStyle: widget.cardStyle.paletteStyle,
+              ),
             ),
     );
   }
@@ -2190,14 +2222,18 @@ class _CurrentTimeIndicator extends StatelessWidget {
 /// 同一周页只解析一次主题和系统字号，所有课程卡片共享。
 class CourseCardStyle {
   final Brightness brightness;
+  final CoursePaletteStyle paletteStyle;
   final TextStyle name;
   final TextStyle? location;
   final double lineHeight;
 
-  const CourseCardStyle._(
-      this.brightness, this.name, this.location, this.lineHeight);
+  const CourseCardStyle._(this.brightness, this.paletteStyle, this.name,
+      this.location, this.lineHeight);
 
-  factory CourseCardStyle.of(BuildContext context) {
+  factory CourseCardStyle.of(
+    BuildContext context, {
+    CoursePaletteStyle paletteStyle = CoursePaletteStyle.classic,
+  }) {
     final theme = Theme.of(context);
     final name = theme.textTheme.labelMedium!.copyWith(
       color: Colors.white,
@@ -2210,7 +2246,8 @@ class CourseCardStyle {
     );
     final height =
         MediaQuery.textScalerOf(context).scale(name.fontSize!) * name.height!;
-    return CourseCardStyle._(theme.brightness, name, location, height);
+    return CourseCardStyle._(
+        theme.brightness, paletteStyle, name, location, height);
   }
 }
 
@@ -2488,7 +2525,11 @@ class CourseCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final baseColor = courseCardColor(Color(course.colorValue), style.brightness);
+    final baseColor = courseCardColor(
+      Color(course.colorValue),
+      style.brightness,
+      paletteStyle: style.paletteStyle,
+    );
     final zoom = zoomController;
     final metrics = gridMetrics;
 

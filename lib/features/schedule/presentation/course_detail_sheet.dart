@@ -28,6 +28,7 @@ import 'package:recess/features/course/presentation/course_platform_display.dart
 import 'package:recess/features/schedule/domain/course_detail_motion.dart';
 import 'package:recess/features/schedule/presentation/schedule_anchor_registry.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
+import 'package:recess/features/settings/application/course_palette_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 /// 弹出课程详情（网格卡片原地变形长大；搜索/无来源场景使用 0.96 -> 1 整体等比缩放淡入）。
@@ -373,7 +374,7 @@ class _CourseDetailRoute extends PopupRoute<void> {
   }
 }
 
-class _CourseDetailOverlay extends StatefulWidget {
+class _CourseDetailOverlay extends ConsumerStatefulWidget {
   final _CourseDetailRoute route;
   final Animation<double> animation;
 
@@ -383,10 +384,11 @@ class _CourseDetailOverlay extends StatefulWidget {
   });
 
   @override
-  State<_CourseDetailOverlay> createState() => _CourseDetailOverlayState();
+  ConsumerState<_CourseDetailOverlay> createState() =>
+      _CourseDetailOverlayState();
 }
 
-class _CourseDetailOverlayState extends State<_CourseDetailOverlay>
+class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
     with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
   late final AnimationController _dragController = AnimationController.unbounded(
@@ -599,6 +601,7 @@ class _CourseDetailOverlayState extends State<_CourseDetailOverlay>
     final color = Color(AppConstants.courseDisplayColor(
       course.colorValue,
       dark: theme.brightness == Brightness.dark,
+      style: ref.read(coursePaletteStyleProvider),
     ));
     final currentRect = widget.route._liveGeometry.visualRect ??
         computeCourseDetailTargetRect(
@@ -638,10 +641,12 @@ class _CourseDetailOverlayState extends State<_CourseDetailOverlay>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final course = widget.route.course;
     final color = Color(AppConstants.courseDisplayColor(
       course.colorValue,
       dark: theme.brightness == Brightness.dark,
+      style: paletteStyle,
     ));
     final media = MediaQuery.of(context);
     final reduceMotion = AppMotion.reduceMotion(context);
