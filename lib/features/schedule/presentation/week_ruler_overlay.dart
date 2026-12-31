@@ -8,8 +8,8 @@ import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/motion/page_morph.dart';
-import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/utils/week_calculator.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/schedule/domain/week_ruler_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_bottom_bar.dart';
@@ -111,6 +111,9 @@ class WeekRulerController extends ChangeNotifier {
 
   /// 逻辑上是否处于打开状态（供返回键拦截判断）。
   final ValueNotifier<bool> openNotifier = ValueNotifier<bool>(false);
+
+  /// 标尺主体与悬浮气泡共享的稳定 [BackdropKey]（两者几何永不重叠，单次读取 backdrop 纹理）。
+  final BackdropKey backdropKey = BackdropKey();
 
   late final Listenable paintListenable = Listenable.merge([
     _expandController,
@@ -599,18 +602,16 @@ class WeekRulerOverlay extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final scaffoldBg = theme.scaffoldBackgroundColor;
     final media = MediaQuery.of(context);
     final safeBottom = media.padding.bottom;
     final reduceMotion = AppMotion.reduceMotion(context);
+    final glassMode = LiquidGlassSurface.resolveModeOf(
+      context,
+      variant: LiquidGlassVariant.regularRuler,
+    );
+    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
 
-    final dockFill = (isDark ? AppColors.surfaceDark : AppColors.surfaceLight)
-        .withValues(alpha: 0.97);
-    final dockBorder = isDark
-        ? Colors.white.withValues(alpha: 0.12)
-        : AppColors.outlineLight.withValues(alpha: 0.80);
-
-    return Material(
+    final overlay = Material(
       type: MaterialType.transparency,
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -691,21 +692,6 @@ class WeekRulerOverlay extends StatelessWidget {
                   : Curves.easeOutCubic.transform(morphSegment(c, 0.35, 0.90)) *
                       lensStrength;
 
-              final shadow = [
-                BoxShadow(
-                  color: Colors.black.withValues(
-                    alpha: (isDark ? 0.36 : 0.10) + (isDark ? 0.10 : 0.04) * c,
-                  ),
-                  blurRadius: 20.0 + 10.0 * c,
-                  offset: const Offset(0, 8),
-                ),
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: isDark ? 0.20 : 0.05),
-                  blurRadius: 3,
-                  offset: const Offset(0, 1),
-                ),
-              ];
-
               // 气泡与鱼眼位置始终直接读取连续弹簧 lensWeek，进入 140 dp 取消区时平滑滑回 originWeek。
               final bubbleX = rulerLeft +
                   rulerWeekToX(
@@ -771,30 +757,7 @@ class WeekRulerOverlay extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // 底部柔和渐变压暗衬底（无 BackdropFilter）。
-                  Positioned(
-                    key: const ValueKey('week-ruler-gradient-slot'),
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    height:
-                        safeBottom + ScheduleBottomBar.barBodyHeight + 60.0 * c,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              scaffoldBg.withValues(alpha: 0.0),
-                              scaffoldBg.withValues(alpha: 0.92),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // 原地伸展的底栏 → 周标尺容器
+                  // 原地伸展的底栏 → 周标尺容器（统一 .regularRuler 液态玻璃，无底部不透明遮罩）
                   Positioned(
                     key: const ValueKey('week-ruler-bar-slot'),
                     left: l,
@@ -851,62 +814,58 @@ class WeekRulerOverlay extends StatelessWidget {
                             },
                           ),
                         },
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: dockFill,
-                            borderRadius: BorderRadius.circular(28),
-                            border: Border.all(color: dockBorder, width: 1.0),
-                            boxShadow: shadow,
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(28),
-                            child: Stack(
-                              children: [
-                                // 底栏原内容在 0 -> 0.30 原地淡出（严格对齐打开瞬间底栏快照）
-                                if (contentOut > 0.002)
-                                  Positioned(
-                                    left: dockLeft - l,
-                                    bottom: 0,
-                                    width: ScheduleBottomBar.dockWidth,
-                                    height: ScheduleBottomBar.dockHeight,
-                                    child: IgnorePointer(
-                                      child: Opacity(
-                                        opacity: contentOut,
-                                        child: _MorphingDockGhost(
-                                          currentWeek: currentWeek,
-                                          selectedWeek: controller.activeWeek,
-                                          now: now,
-                                          snapshot: controller.dockSnapshot,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                // 标尺竖条与刻度标签
-                                if (c > 0.05)
-                                  Positioned(
-                                    left: rulerLeft - l,
-                                    bottom: 0,
-                                    width: rulerWidth,
-                                    height: kRulerHeight,
-                                    child: CustomPaint(
-                                      key: const Key('week-ruler-bars-canvas'),
-                                      painter: _WeekRulerBarsPainter(
-                                        totalWeeks: math.max(1, totalWeeks),
+                        child: LiquidGlassSurface(
+                          variant: LiquidGlassVariant.regularRuler,
+                          borderRadius: BorderRadius.circular(28),
+                          grouped: true,
+                          child: Stack(
+                            children: [
+                              // 底栏原内容在 0 -> 0.30 原地淡出（严格对齐打开瞬间底栏快照）
+                              if (contentOut > 0.002)
+                                Positioned(
+                                  left: dockLeft - l,
+                                  bottom: 0,
+                                  width: ScheduleBottomBar.dockWidth,
+                                  height: ScheduleBottomBar.dockHeight,
+                                  child: IgnorePointer(
+                                    child: Opacity(
+                                      opacity: contentOut,
+                                      child: _MorphingDockGhost(
                                         currentWeek: currentWeek,
-                                        originWeek: controller.originWeek,
-                                        activeWeek: activeWeek,
-                                        courseCounts: weekCourseCounts,
-                                        maxCourseCount: maxCount,
-                                        expandProgress: c,
-                                        focusWeek: lensWeek,
-                                        lensStrength: lensStrength,
-                                        colorScheme: scheme,
-                                        useStagger: !reduceMotion,
+                                        selectedWeek: controller.activeWeek,
+                                        now: now,
+                                        snapshot: controller.dockSnapshot,
                                       ),
                                     ),
                                   ),
-                              ],
-                            ),
+                                ),
+                              // 标尺竖条与刻度标签
+                              if (c > 0.05)
+                                Positioned(
+                                  left: rulerLeft - l,
+                                  bottom: 0,
+                                  width: rulerWidth,
+                                  height: kRulerHeight,
+                                  child: CustomPaint(
+                                    key: const Key('week-ruler-bars-canvas'),
+                                    painter: _WeekRulerBarsPainter(
+                                      totalWeeks: math.max(1, totalWeeks),
+                                      currentWeek: currentWeek,
+                                      originWeek: controller.originWeek,
+                                      activeWeek: activeWeek,
+                                      courseCounts: weekCourseCounts,
+                                      maxCourseCount: maxCount,
+                                      expandProgress: c,
+                                      focusWeek: lensWeek,
+                                      lensStrength: lensStrength,
+                                      colorScheme: scheme,
+                                      isDark: isDark,
+                                      isGlass: isGlass,
+                                      useStagger: !reduceMotion,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ),
@@ -921,27 +880,24 @@ class WeekRulerOverlay extends StatelessWidget {
                       width: bubbleWidth,
                       height: bubbleHeight,
                       child: IgnorePointer(
-                        child: Opacity(
-                          opacity: bubbleIn.clamp(0.0, 1.0),
-                          child: Transform.scale(
-                            scale: 0.6 + 0.4 * bubbleIn,
-                            alignment: Alignment(
-                              (((bubbleX - bubbleLeft) / bubbleWidth) * 2.0 -
-                                      1.0)
-                                  .clamp(-1.0, 1.0),
-                              1.5,
-                            ),
-                            child: _WeekRulerBubble(
-                              week: displayWeek,
-                              originWeek: controller.originWeek,
-                              inCancelZone: inCancelZone,
-                              semesterStart: semesterStart,
-                              courseCount: displayWeek >= 1 &&
-                                      displayWeek <= weekCourseCounts.length
-                                  ? weekCourseCounts[displayWeek - 1]
-                                  : 0,
-                              reduceMotion: reduceMotion,
-                            ),
+                        child: Transform.scale(
+                          scale: 0.6 + 0.4 * bubbleIn,
+                          alignment: Alignment(
+                            (((bubbleX - bubbleLeft) / bubbleWidth) * 2.0 - 1.0)
+                                .clamp(-1.0, 1.0),
+                            1.5,
+                          ),
+                          child: _WeekRulerBubble(
+                            week: displayWeek,
+                            originWeek: controller.originWeek,
+                            inCancelZone: inCancelZone,
+                            semesterStart: semesterStart,
+                            courseCount: displayWeek >= 1 &&
+                                    displayWeek <= weekCourseCounts.length
+                                ? weekCourseCounts[displayWeek - 1]
+                                : 0,
+                            reduceMotion: reduceMotion,
+                            intensity: bubbleIn.clamp(0.0, 1.0),
                           ),
                         ),
                       ),
@@ -952,6 +908,11 @@ class WeekRulerOverlay extends StatelessWidget {
           );
         },
       ),
+    );
+
+    return BackdropGroup(
+      backdropKey: controller.backdropKey,
+      child: overlay,
     );
   }
 }
@@ -985,11 +946,71 @@ class _MorphingDockGhost extends StatelessWidget {
             selectedWeek: selectedWeek,
           );
     final isReturn = dir != BackToCurrentDirection.none;
-    final indicatorFill = isDark
-        ? scheme.primaryContainer.withValues(alpha: 0.90)
-        : scheme.primaryContainer.withValues(alpha: 0.78);
-    final scheduleFg = !onToday ? scheme.primary : scheme.onSurfaceVariant;
-    final todayFg = onToday ? scheme.primary : scheme.onSurfaceVariant;
+    final glassMode = LiquidGlassSurface.resolveModeOf(
+      context,
+      variant: LiquidGlassVariant.capsule,
+    );
+    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
+    final BoxDecoration indicatorDecoration;
+    if (isGlass) {
+      indicatorDecoration = isDark
+          ? BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  const Color(0xFF8AAEFF).withValues(alpha: 0.34),
+                  const Color(0xFF648EE8).withValues(alpha: 0.20),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.28),
+                width: 0.8,
+              ),
+            )
+          : BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.white.withValues(alpha: 0.82),
+                  const Color(0xFFE8F1FF).withValues(alpha: 0.58),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.92),
+                width: 0.9,
+              ),
+            );
+    } else {
+      indicatorDecoration = BoxDecoration(
+        color: isDark
+            ? scheme.primaryContainer.withValues(alpha: 0.94)
+            : scheme.primaryContainer,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: scheme.primary.withValues(alpha: isDark ? 0.36 : 0.24),
+          width: 1.0,
+        ),
+      );
+    }
+    final unselectedFg = isGlass
+        ? scheme.onSurface.withValues(alpha: isDark ? 0.90 : 0.86)
+        : scheme.onSurfaceVariant;
+    final textShadows = isGlass
+        ? [
+            Shadow(
+              color: (isDark ? Colors.black : Colors.white)
+                  .withValues(alpha: isDark ? 0.72 : 0.86),
+              blurRadius: 6,
+              offset: Offset(0, isDark ? 1.0 : 0.5),
+            ),
+          ]
+        : null;
+    final scheduleFg = !onToday ? scheme.primary : unselectedFg;
+    final todayFg = onToday ? scheme.primary : unselectedFg;
     final scheduleIcon = isReturn
         ? (dir == BackToCurrentDirection.right
             ? Icons.arrow_forward_rounded
@@ -1016,10 +1037,7 @@ class _MorphingDockGhost extends StatelessWidget {
           height: ScheduleBottomBar.segmentHeight,
           child: DecoratedBox(
             key: const Key('week-ruler-dock-ghost-indicator'),
-            decoration: BoxDecoration(
-              color: indicatorFill,
-              borderRadius: BorderRadius.circular(24),
-            ),
+            decoration: indicatorDecoration,
           ),
         ),
         Positioned.fill(
@@ -1034,7 +1052,12 @@ class _MorphingDockGhost extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(scheduleIcon, size: 18, color: scheduleFg),
+                        Icon(
+                          scheduleIcon,
+                          size: 18,
+                          color: scheduleFg,
+                          shadows: textShadows,
+                        ),
                         const SizedBox(width: 5),
                         Text(
                           isReturn ? '回本周' : '课表',
@@ -1045,6 +1068,7 @@ class _MorphingDockGhost extends StatelessWidget {
                             fontWeight: !onToday || isReturn
                                 ? FontWeight.w600
                                 : FontWeight.w500,
+                            shadows: textShadows,
                           ),
                         ),
                       ],
@@ -1073,6 +1097,7 @@ class _MorphingDockGhost extends StatelessWidget {
                             color: todayFg,
                             fontWeight:
                                 onToday ? FontWeight.w600 : FontWeight.w500,
+                            shadows: textShadows,
                           ),
                         ),
                       ],
@@ -1089,6 +1114,9 @@ class _MorphingDockGhost extends StatelessWidget {
 }
 
 /// 标尺上方悬浮气泡：支持周数数字滚动切换与上移 140 dp 取消提示。
+///
+/// 采用统一 `.regularRuler` 液态玻璃材质并通过 [intensity] 驱动入退场，
+/// 避免在 `BackdropFilter` 外层包裹局部 `Opacity` saveLayer 隔离背景采样。
 class _WeekRulerBubble extends StatelessWidget {
   final int week;
   final int originWeek;
@@ -1096,6 +1124,7 @@ class _WeekRulerBubble extends StatelessWidget {
   final DateTime? semesterStart;
   final int courseCount;
   final bool reduceMotion;
+  final double intensity;
 
   const _WeekRulerBubble({
     required this.week,
@@ -1104,6 +1133,7 @@ class _WeekRulerBubble extends StatelessWidget {
     required this.semesterStart,
     required this.courseCount,
     required this.reduceMotion,
+    required this.intensity,
   });
 
   @override
@@ -1111,69 +1141,89 @@ class _WeekRulerBubble extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final bgColor = isDark ? scheme.inverseSurface : scheme.onSurface;
-    final fgColor = isDark ? scheme.onInverseSurface : scheme.surface;
+    final glassMode = LiquidGlassSurface.resolveModeOf(
+      context,
+      variant: LiquidGlassVariant.regularRuler,
+    );
+    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
+    final titleColor = scheme.onSurface;
+    final subtitleColor = isGlass
+        ? (isDark ? const Color(0xFFC6D4EC) : const Color(0xFF2E3B52))
+        : scheme.onSurfaceVariant;
+    final textShadows = isGlass
+        ? [
+            Shadow(
+              color: (isDark ? Colors.black : Colors.white)
+                  .withValues(alpha: isDark ? 0.68 : 0.85),
+              blurRadius: 5,
+              offset: Offset(0, isDark ? 1.0 : 0.5),
+            ),
+          ]
+        : null;
 
     final dateRange = formatWeekDateRange(semesterStart, week);
     final subtitle = dateRange != null
         ? '$dateRange · $courseCount 门课'
         : '$courseCount 门课';
 
-    return DecoratedBox(
+    return KeyedSubtree(
       key: const Key('week-ruler-bubble'),
-      decoration: BoxDecoration(
-        color: bgColor,
+      child: LiquidGlassSurface(
+        variant: LiquidGlassVariant.regularRuler,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x330B1B34),
-            blurRadius: 20,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: inCancelZone
-              ? Text(
-                  '松手回到第 $originWeek 周',
-                  key: const Key('week-ruler-cancel-text'),
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15,
-                    height: 1.2,
-                    fontWeight: FontWeight.w700,
-                    color: fgColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                )
-              : Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _RollingBubbleWeekTitle(
-                      week: week,
-                      color: fgColor,
-                      reduceMotion: reduceMotion,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      key: const Key('week-ruler-bubble-subtitle'),
+        grouped: true,
+        intensity: intensity,
+        child: Opacity(
+          opacity: intensity.clamp(0.0, 1.0),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: inCancelZone
+                  ? Text(
+                      '松手回到第 $originWeek 周',
+                      key: const Key('week-ruler-cancel-text'),
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 15,
                         height: 1.2,
-                        color: fgColor.withValues(alpha: 0.72),
+                        fontWeight: FontWeight.w700,
+                        color: titleColor,
+                        shadows: textShadows,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
+                    )
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _RollingBubbleWeekTitle(
+                          week: week,
+                          color: titleColor,
+                          shadows: textShadows,
+                          reduceMotion: reduceMotion,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          key: const Key('week-ruler-bubble-subtitle'),
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.2,
+                            fontWeight:
+                                isGlass ? FontWeight.w600 : FontWeight.w500,
+                            color: subtitleColor,
+                            shadows: textShadows,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+            ),
+          ),
         ),
       ),
     );
@@ -1184,11 +1234,13 @@ class _WeekRulerBubble extends StatelessWidget {
 class _RollingBubbleWeekTitle extends StatelessWidget {
   final int week;
   final Color color;
+  final List<Shadow>? shadows;
   final bool reduceMotion;
 
   const _RollingBubbleWeekTitle({
     required this.week,
     required this.color,
+    required this.shadows,
     required this.reduceMotion,
   });
 
@@ -1199,6 +1251,7 @@ class _RollingBubbleWeekTitle extends StatelessWidget {
       height: 1.2,
       fontWeight: FontWeight.w700,
       color: color,
+      shadows: shadows,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     if (reduceMotion) {
@@ -1278,6 +1331,8 @@ class _WeekRulerBarsPainter extends CustomPainter {
   final double focusWeek;
   final double lensStrength;
   final ColorScheme colorScheme;
+  final bool isDark;
+  final bool isGlass;
   final bool useStagger;
 
   const _WeekRulerBarsPainter({
@@ -1291,6 +1346,8 @@ class _WeekRulerBarsPainter extends CustomPainter {
     required this.focusWeek,
     required this.lensStrength,
     required this.colorScheme,
+    required this.isDark,
+    required this.isGlass,
     required this.useStagger,
   });
 
@@ -1300,6 +1357,9 @@ class _WeekRulerBarsPainter extends CustomPainter {
     final focusedInt = focusWeek.round().clamp(1, totalWeeks);
     final labelAlpha = morphSegment(expandProgress, 0.55, 0.95);
     final paint = Paint()..style = PaintingStyle.fill;
+    final glassInk = isDark ? const Color(0xFFE2ECFC) : const Color(0xFF182033);
+    final glassTickColor =
+        isDark ? const Color(0xFFD5E1F6) : const Color(0xFF243047);
 
     for (var w = 1; w <= totalWeeks; w++) {
       final count = w <= courseCounts.length ? courseCounts[w - 1] : 0;
@@ -1324,16 +1384,20 @@ class _WeekRulerBarsPainter extends CustomPainter {
           barColor = w == currentWeek
               ? colorScheme.primary
               : Color.lerp(
-                  colorScheme.onSurfaceVariant,
+                  isGlass ? glassTickColor : colorScheme.onSurfaceVariant,
                   colorScheme.onSurface,
                   lensStrength > 0.3 ? lensStrength : 0.85,
                 )!;
         } else if (w == currentWeek) {
           barColor = colorScheme.primary;
         } else if (currentWeek != null && w < currentWeek!) {
-          barColor = colorScheme.onSurfaceVariant.withValues(alpha: 0.26);
+          barColor = isGlass
+              ? glassInk.withValues(alpha: isDark ? 0.34 : 0.36)
+              : colorScheme.onSurfaceVariant.withValues(alpha: 0.34);
         } else {
-          barColor = colorScheme.onSurfaceVariant.withValues(alpha: 0.52);
+          barColor = isGlass
+              ? glassInk.withValues(alpha: isDark ? 0.52 : 0.56)
+              : colorScheme.onSurfaceVariant.withValues(alpha: 0.60);
         }
 
         paint.color = barColor;
@@ -1356,17 +1420,31 @@ class _WeekRulerBarsPainter extends CustomPainter {
             currentWeek: currentWeek,
           )) {
         final isCurrent = w == currentWeek;
+        final tickBaseColor = isCurrent
+            ? colorScheme.primary
+            : (isGlass ? glassTickColor : colorScheme.onSurfaceVariant);
+        final tickShadows = isGlass
+            ? [
+                Shadow(
+                  color: (isDark ? Colors.black : Colors.white).withValues(
+                    alpha: (isDark ? 0.70 : 0.85) * labelAlpha,
+                  ),
+                  blurRadius: 3,
+                  offset: Offset(0, isDark ? 1.0 : 0.5),
+                ),
+              ]
+            : null;
         final painter = TextPainter(
           text: TextSpan(
             text: '$w',
             style: TextStyle(
               fontSize: 11,
               height: 1.15,
-              fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-              color: (isCurrent
-                      ? colorScheme.primary
-                      : colorScheme.onSurfaceVariant)
-                  .withValues(alpha: labelAlpha),
+              fontWeight: isCurrent
+                  ? FontWeight.w700
+                  : (isGlass ? FontWeight.w600 : FontWeight.w500),
+              color: tickBaseColor.withValues(alpha: labelAlpha),
+              shadows: tickShadows,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
@@ -1389,6 +1467,8 @@ class _WeekRulerBarsPainter extends CustomPainter {
       focusWeek != old.focusWeek ||
       lensStrength != old.lensStrength ||
       colorScheme != old.colorScheme ||
+      isDark != old.isDark ||
+      isGlass != old.isGlass ||
       useStagger != old.useStagger ||
       !identical(courseCounts, old.courseCounts);
 }
