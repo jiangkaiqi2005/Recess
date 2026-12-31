@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:recess/core/constants/app_constants.dart';
@@ -65,8 +66,10 @@ class RulerDockSnapshot {
 /// - 每跨一周触发 `AppHaptics.tick()` 并同步调用 [onJumpToWeek]（无翻页动画）；
 /// - 上移超过标尺顶部 140 dp 进入取消区，气泡切换「松手回到第 N 周」并经 `track` 弹簧回原周。
 class WeekRulerController extends ChangeNotifier {
+  static const double _catchUpSnapThreshold = 0.12;
+
   final AnimationController _expandController;
-  final AnimationController _lensWeekController;
+  final SpringTracker _lensWeekTracker;
   final AnimationController _lensStrengthController;
 
   /// 每跨一周的同步跳转回调（必须无翻页动画、不播重复翻页 tick）。
@@ -79,6 +82,7 @@ class WeekRulerController extends ChangeNotifier {
   bool _pinnedOpen = false;
   bool _dragging = false;
   bool _trackingFinger = false;
+  bool _lensCaughtUp = false;
   bool _inCancelZone = false;
   Offset? _dragStartGlobal;
   double _lastTargetContinuousWeek = 1.0;
@@ -105,7 +109,7 @@ class WeekRulerController extends ChangeNotifier {
 
   late final Listenable paintListenable = Listenable.merge([
     _expandController,
-    _lensWeekController,
+    _lensWeekTracker,
     _lensStrengthController,
     this,
   ]);
@@ -117,9 +121,10 @@ class WeekRulerController extends ChangeNotifier {
           vsync: vsync,
           value: 0.0,
         ),
-        _lensWeekController = AnimationController.unbounded(
+        _lensWeekTracker = SpringTracker(
           vsync: vsync,
-          value: 1.0,
+          spring: AppMotion.track,
+          initialValue: 1.0,
         ),
         _lensStrengthController = AnimationController.unbounded(
           vsync: vsync,
@@ -127,12 +132,12 @@ class WeekRulerController extends ChangeNotifier {
         ) {
     _expandController.addListener(_handleExpandTick);
     _expandController.addStatusListener(_handleExpandStatus);
-    _lensWeekController.addListener(_handleLensWeekTick);
+    _lensWeekTracker.addListener(_handleLensWeekTick);
   }
 
   double get expandProgress => _expandController.value;
   double get clampedExpand => _expandController.value.clamp(0.0, 1.0);
-  double get lensWeek => _lensWeekController.value.clamp(
+  double get lensWeek => _lensWeekTracker.value.clamp(
         1.0,
         math.max(1, _totalWeeks).toDouble(),
       );
@@ -165,12 +170,12 @@ class WeekRulerController extends ChangeNotifier {
     _pinnedOpen = false;
     _dragging = true;
     _trackingFinger = false;
+    _lensCaughtUp = false;
     _inCancelZone = false;
     _dragStartGlobal = fingerGlobalPos;
     _lastTargetContinuousWeek = safeOrigin.toDouble();
 
-    _lensWeekController.stop();
-    _lensWeekController.value = safeOrigin.toDouble();
+    _lensWeekTracker.jumpTo(safeOrigin.toDouble());
 
     _syncVisibilityNotifiers();
     AppMotion.animateSpring(
@@ -206,12 +211,12 @@ class WeekRulerController extends ChangeNotifier {
     _pinnedOpen = true;
     _dragging = false;
     _trackingFinger = false;
+    _lensCaughtUp = false;
     _inCancelZone = false;
     _dragStartGlobal = null;
     _lastTargetContinuousWeek = safeOrigin.toDouble();
 
-    _lensWeekController.stop();
-    _lensWeekController.value = safeOrigin.toDouble();
+    _lensWeekTracker.jumpTo(safeOrigin.toDouble());
     _lensStrengthController.stop();
     _lensStrengthController.value = 0.0;
 
@@ -225,7 +230,7 @@ class WeekRulerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 保持展开态下再次在标尺上按住开始拖选。
+  /// 保持展开态下在标尺上按下即刻开始跟手选周（零死区，兼容直接轻点与任意距离拖动）。
   void beginPinnedDrag({
     required Offset fingerGlobalPos,
     required Size screenSize,
@@ -241,6 +246,7 @@ class WeekRulerController extends ChangeNotifier {
     );
     _dragging = true;
     _trackingFinger = true;
+    _lensCaughtUp = true;
     _inCancelZone = false;
     _dragStartGlobal = fingerGlobalPos;
     _lastTargetContinuousWeek = target;
@@ -251,16 +257,8 @@ class WeekRulerController extends ChangeNotifier {
       to: 1.0,
       reduceMotion: reduceMotion,
     );
-    AppMotion.animateSpring(
-      _lensWeekController,
-      spring: AppMotion.track,
-      to: target,
-      reduceMotion: reduceMotion,
-    );
-    final targetWeek = target.round().clamp(1, _totalWeeks);
-    if (reduceMotion && targetWeek != _activeWeek) {
-      _commitWeekChange(targetWeek, playTick: true);
-    }
+    // 保持展开态原本未显示放大镜与气泡：按下瞬间直接落位到指尖，零延迟跟手且不从远处飞过。
+    _lensWeekTracker.jumpTo(target);
     notifyListeners();
   }
 
@@ -286,15 +284,14 @@ class WeekRulerController extends ChangeNotifier {
 
     if (nextCancel != _inCancelZone) {
       _inCancelZone = nextCancel;
+      _lensCaughtUp = false;
       if (_inCancelZone) {
         // 进入上移 140 dp 取消区：立刻翻回原查看周，气泡与鱼眼通过 track 弹簧平滑回原周。
         if (_activeWeek != _originWeek) {
           _commitWeekChange(_originWeek, playTick: false);
         }
-        AppMotion.animateSpring(
-          _lensWeekController,
-          spring: AppMotion.track,
-          to: _originWeek.toDouble(),
+        _lensWeekTracker.animateTo(
+          _originWeek.toDouble(),
           reduceMotion: reduceMotion,
         );
         notifyListeners();
@@ -311,6 +308,7 @@ class WeekRulerController extends ChangeNotifier {
         return;
       }
       _trackingFinger = true;
+      _lensCaughtUp = false;
       notifyListeners();
     }
 
@@ -320,18 +318,16 @@ class WeekRulerController extends ChangeNotifier {
       width: rulerWidth,
     );
     _lastTargetContinuousWeek = target;
-    AppMotion.animateSpring(
-      _lensWeekController,
-      spring: AppMotion.track,
-      to: target,
-      reduceMotion: reduceMotion,
-    );
-    if (reduceMotion) {
-      final targetWeek = target.round().clamp(1, _totalWeeks);
-      if (targetWeek != _activeWeek) {
-        _commitWeekChange(targetWeek, playTick: true);
-      }
+    if (reduceMotion ||
+        _lensCaughtUp ||
+        (_lensWeekTracker.value - target).abs() <= _catchUpSnapThreshold) {
+      // 追上手指后 1:1 紧贴指尖，零滞后、零重复重启 Ticker。
+      _lensCaughtUp = true;
+      _lensWeekTracker.jumpTo(target);
+      return;
     }
+    // 刚越过 8 dp 或刚从取消区移回时，用连续不重启 Ticker 的 track 弹簧平滑滑到指尖。
+    _lensWeekTracker.animateTo(target, reduceMotion: false);
   }
 
   /// 手指抬起：
@@ -394,30 +390,13 @@ class WeekRulerController extends ChangeNotifier {
     dismiss(reduceMotion: reduceMotion);
   }
 
-  /// 保持展开态点击某一周：立刻跳转并收回标尺。
-  void selectWeekAndClose(int week, {required bool reduceMotion}) {
-    if (!_isOpen) return;
-    final safeWeek = week.clamp(1, _totalWeeks);
-    if (safeWeek != _activeWeek) {
-      _commitWeekChange(safeWeek, playTick: true);
-    }
-    _lensWeekController.stop();
-    _lensWeekController.value = safeWeek.toDouble();
-    dismiss(reduceMotion: reduceMotion);
-  }
-
   /// 无障碍读屏滑块逐周增减。
   void stepWeek(int delta, {required bool reduceMotion}) {
     if (!_isOpen) return;
     final next = (_activeWeek + delta).clamp(1, _totalWeeks);
     if (next == _activeWeek) return;
     _commitWeekChange(next, playTick: true);
-    AppMotion.animateSpring(
-      _lensWeekController,
-      spring: AppMotion.track,
-      to: next.toDouble(),
-      reduceMotion: reduceMotion,
-    );
+    _lensWeekTracker.animateTo(next.toDouble(), reduceMotion: reduceMotion);
     notifyListeners();
   }
 
@@ -428,10 +407,11 @@ class WeekRulerController extends ChangeNotifier {
     _pinnedOpen = false;
     _dragging = false;
     _trackingFinger = false;
+    _lensCaughtUp = false;
     _inCancelZone = false;
     _dragStartGlobal = null;
     // 立刻停掉放大镜追踪，防止收起瞬间或 reduceMotion 下残留短时 Ticker。
-    _lensWeekController.stop();
+    _lensWeekTracker.stop();
 
     _syncVisibilityNotifiers();
     AppMotion.animateSpring(
@@ -455,12 +435,13 @@ class WeekRulerController extends ChangeNotifier {
     _pinnedOpen = false;
     _dragging = false;
     _trackingFinger = false;
+    _lensCaughtUp = false;
     _inCancelZone = false;
     _dragStartGlobal = null;
     _dockSnapshot = null;
     _expandController.stop();
     _expandController.value = 0.0;
-    _lensWeekController.stop();
+    _lensWeekTracker.stop();
     _lensStrengthController.stop();
     _lensStrengthController.value = 0.0;
     _syncVisibilityNotifiers();
@@ -477,7 +458,7 @@ class WeekRulerController extends ChangeNotifier {
 
   void _handleLensWeekTick() {
     if (!_isOpen || !_dragging || !_trackingFinger || _inCancelZone) return;
-    final crossed = _lensWeekController.value.round().clamp(1, _totalWeeks);
+    final crossed = _lensWeekTracker.value.round().clamp(1, _totalWeeks);
     if (crossed != _activeWeek) {
       _commitWeekChange(crossed, playTick: true);
       notifyListeners();
@@ -492,7 +473,7 @@ class WeekRulerController extends ChangeNotifier {
     if (!_isOpen &&
         _expandController.value <= 0.001 &&
         !_expandController.isAnimating) {
-      _lensWeekController.stop();
+      _lensWeekTracker.stop();
       _lensStrengthController.stop();
       _lensStrengthController.value = 0.0;
       _syncVisibilityNotifiers();
@@ -513,9 +494,9 @@ class WeekRulerController extends ChangeNotifier {
   void dispose() {
     _expandController.removeListener(_handleExpandTick);
     _expandController.removeStatusListener(_handleExpandStatus);
-    _lensWeekController.removeListener(_handleLensWeekTick);
+    _lensWeekTracker.removeListener(_handleLensWeekTick);
     _expandController.dispose();
-    _lensWeekController.dispose();
+    _lensWeekTracker.dispose();
     _lensStrengthController.dispose();
     visibleNotifier.dispose();
     openNotifier.dispose();
@@ -768,50 +749,38 @@ class WeekRulerOverlay extends StatelessWidget {
                                 reduceMotion: reduceMotion,
                               )
                           : null,
-                      child: GestureDetector(
+                      child: RawGestureDetector(
                         key: const Key('week-ruler-bar'),
                         behavior: HitTestBehavior.opaque,
-                        onTapUp: controller.isPinnedOpen
-                            ? (details) {
-                                final tappedWeek = rulerXToWeek(
-                                  dx: details.globalPosition.dx - rulerLeft,
-                                  totalWeeks: totalWeeks,
-                                  width: rulerWidth,
-                                )
-                                    .round()
-                                    .clamp(1, math.max(1, totalWeeks))
-                                    .toInt();
-                                controller.selectWeekAndClose(
-                                  tappedWeek,
-                                  reduceMotion: reduceMotion,
-                                );
-                              }
-                            : null,
-                        onPanStart: controller.isPinnedOpen
-                            ? (details) => controller.beginPinnedDrag(
-                                  fingerGlobalPos: details.globalPosition,
-                                  screenSize: screenSize,
-                                  reduceMotion: reduceMotion,
-                                )
-                            : null,
-                        onPanUpdate: controller.isPinnedOpen
-                            ? (details) => controller.updateDrag(
-                                  details.globalPosition,
-                                  screenSize: screenSize,
-                                  safeBottom: safeBottom,
-                                  reduceMotion: reduceMotion,
-                                )
-                            : null,
-                        onPanEnd: controller.isPinnedOpen
-                            ? (_) => controller.endDrag(
-                                  reduceMotion: reduceMotion,
-                                )
-                            : null,
-                        onPanCancel: controller.isPinnedOpen
-                            ? () => controller.cancelDrag(
-                                  reduceMotion: reduceMotion,
-                                )
-                            : null,
+                        gestures: <Type, GestureRecognizerFactory>{
+                          _ImmediateRulerDragRecognizer:
+                              GestureRecognizerFactoryWithHandlers<
+                                  _ImmediateRulerDragRecognizer>(
+                            _ImmediateRulerDragRecognizer.new,
+                            (instance) {
+                              instance.enabled = controller.isPinnedOpen;
+                              instance.onDown = (globalPos) =>
+                                  controller.beginPinnedDrag(
+                                    fingerGlobalPos: globalPos,
+                                    screenSize: screenSize,
+                                    reduceMotion: reduceMotion,
+                                  );
+                              instance.onMove = (globalPos) =>
+                                  controller.updateDrag(
+                                    globalPos,
+                                    screenSize: screenSize,
+                                    safeBottom: safeBottom,
+                                    reduceMotion: reduceMotion,
+                                  );
+                              instance.onUp = () => controller.endDrag(
+                                    reduceMotion: reduceMotion,
+                                  );
+                              instance.onCancel = () => controller.cancelDrag(
+                                    reduceMotion: reduceMotion,
+                                  );
+                            },
+                          ),
+                        },
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             color: dockFill,
@@ -1352,4 +1321,64 @@ class _WeekRulerBarsPainter extends CustomPainter {
       colorScheme != old.colorScheme ||
       useStagger != old.useStagger ||
       !identical(courseCounts, old.courseCounts);
+}
+
+/// 零死区标尺拖拽识别器：在保持展开态下按下瞬间即赢得手势竞技场并回调 `onDown`，
+/// 消除 `PanGestureRecognizer` 默认 36 dp 起拖死区，使轻点与 1–2 周小幅拖拽都丝滑响应。
+class _ImmediateRulerDragRecognizer extends OneSequenceGestureRecognizer {
+  bool enabled = false;
+  ValueChanged<Offset>? onDown;
+  ValueChanged<Offset>? onMove;
+  VoidCallback? onUp;
+  VoidCallback? onCancel;
+
+  int? _activePointer;
+
+  @override
+  String get debugDescription => 'immediate ruler drag';
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) {
+    if (!enabled || _activePointer != null) return false;
+    final buttons = event.buttons;
+    if (buttons != 0 && buttons != kPrimaryButton) return false;
+    return super.isPointerAllowed(event);
+  }
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _activePointer = event.pointer;
+    startTrackingPointer(event.pointer, event.transform);
+    resolve(GestureDisposition.accepted);
+    onDown?.call(event.position);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event.pointer != _activePointer) return;
+    if (event is PointerMoveEvent) {
+      onMove?.call(event.position);
+    } else if (event is PointerUpEvent) {
+      _activePointer = null;
+      stopTrackingPointer(event.pointer);
+      onUp?.call();
+    } else if (event is PointerCancelEvent) {
+      _activePointer = null;
+      stopTrackingPointer(event.pointer);
+      onCancel?.call();
+    }
+  }
+
+  @override
+  void rejectGesture(int pointer) {
+    if (pointer == _activePointer) {
+      _activePointer = null;
+      stopTrackingPointer(pointer);
+      onCancel?.call();
+    }
+    super.rejectGesture(pointer);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {}
 }

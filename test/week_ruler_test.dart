@@ -745,5 +745,135 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('回归：长按「课表」后按 16 ms 逐帧连续拖动标尺，放大镜与气泡必须持续跟手不卡死',
+        (tester) async {
+      await pumpSchedule(tester);
+      expect(find.text('第 17 周'), findsOneWidget);
+
+      final scheduleCenter =
+          tester.getCenter(find.byKey(const Key('schedule-dock-schedule')));
+      final gesture = await tester.startGesture(scheduleCenter);
+      await tester.pump(
+        AppMotion.longPressDuration + const Duration(milliseconds: 20),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-ruler-bar')), findsOneWidget);
+
+      final rulerRect =
+          tester.getRect(find.byKey(const Key('week-ruler-bar')));
+      final startX = scheduleCenter.dx;
+      final targetX = globalXForWeek(tester, 4, 20);
+
+      // 模拟真实手机 60 Hz 逐帧连续拖动（每 16 ms 都有新 PointerMoveEvent，中间不停顿）。
+      const steps = 25;
+      for (var i = 1; i <= steps; i++) {
+        final t = i / steps;
+        final x = startX + (targetX - startX) * t;
+        await gesture.moveTo(Offset(x, rulerRect.center.dy));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      // 连续拖动尚未松手时，课表必须已经跟着滑向第 4 周附近，绝不能卡死在第 17 周！
+      final pageController =
+          tester.widget<PageView>(find.byType(PageView)).controller!;
+      final currentWeekDuringDrag = (pageController.page ?? 16.0).round() + 1;
+      expect(
+        currentWeekDuringDrag,
+        lessThanOrEqualTo(6),
+        reason: '逐帧连续拖动期间放大镜弹簧不得因每帧重启 Ticker 而停滞不前',
+      );
+
+      final bubbleCenterX =
+          tester.getCenter(find.byKey(const Key('week-ruler-bubble'))).dx;
+      expect(
+        (bubbleCenterX - targetX).abs(),
+        lessThan(60.0),
+        reason: '连续拖动期间气泡必须紧贴手指横坐标移动',
+      );
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-ruler-bar')), findsNothing);
+      expect(find.text('第 4 周'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('回归：保持展开态标尺按下即刻跟手零死区，仅拖动 1–2 周（< 36 dp）也能丝滑切换并落位',
+        (tester) async {
+      await pumpSchedule(tester);
+      expect(find.text('第 17 周'), findsOneWidget);
+
+      // 长按「课表」不移动松手 -> 进入保持展开态。
+      final scheduleCenter =
+          tester.getCenter(find.byKey(const Key('schedule-dock-schedule')));
+      final openGesture = await tester.startGesture(scheduleCenter);
+      await tester.pump(
+        AppMotion.longPressDuration + const Duration(milliseconds: 20),
+      );
+      await tester.pumpAndSettle();
+      await openGesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-ruler-bar')), findsOneWidget);
+      expect(find.byKey(const Key('week-ruler-bubble')), findsNothing);
+
+      final rulerRect =
+          tester.getRect(find.byKey(const Key('week-ruler-bar')));
+      final x17 = globalXForWeek(tester, 17, 20);
+      final x15 = globalXForWeek(tester, 15, 20);
+      // 17 -> 15 仅约 28–30 dp，小于 Flutter 默认 kPanSlop (36 dp)。
+      expect((x17 - x15).abs(), lessThan(36.0));
+
+      haptics.clear();
+      final dragGesture =
+          await tester.startGesture(Offset(x17, rulerRect.center.dy));
+      // 推两帧（2 × 16 ms）让气泡展开弹簧起步：无需拖过 36 dp 死区，按下即刻浮现气泡。
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byKey(const Key('week-ruler-bubble')), findsOneWidget);
+
+      // 逐帧拖动仅 2 周的距离（约 29 dp < kPanSlop）。
+      for (var i = 1; i <= 10; i++) {
+        final x = x17 + (x15 - x17) * (i / 10);
+        await dragGesture.moveTo(Offset(x, rulerRect.center.dy));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      final pageController =
+          tester.widget<PageView>(find.byType(PageView)).controller!;
+      expect(
+        (pageController.page ?? 16.0).round() + 1,
+        15,
+        reason: '保持展开态拖动 2 周（< 36 dp）必须立刻响应并切到第 15 周',
+      );
+      expect(haptics.where((h) => h == 'tick').length, 2);
+
+      await dragGesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-ruler-bar')), findsNothing);
+      expect(find.text('第 15 周'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('回归：保持展开态标尺直接轻点某一周可单次 tick 跳转并收起', (tester) async {
+      await pumpSchedule(tester);
+      await tester.tap(find.byKey(const Key('schedule-week-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('跳到第几周'));
+      await tester.pumpAndSettle();
+
+      final rulerRect =
+          tester.getRect(find.byKey(const Key('week-ruler-bar')));
+      final x10 = globalXForWeek(tester, 10, 20);
+      haptics.clear();
+
+      await tester.tapAt(Offset(x10, rulerRect.center.dy));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('week-ruler-bar')), findsNothing);
+      expect(find.text('第 10 周'), findsOneWidget);
+      expect(haptics.where((h) => h == 'tick').length, 1);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
