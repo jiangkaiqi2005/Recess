@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Recess 统一动效物理令牌。
@@ -130,10 +133,138 @@ class AppMotion {
   }
 }
 
+/// 持续可重设目标的真实 [SpringSimulation] 追踪器。
+///
+/// 相比反复调用 `AnimationController.animateWith`（每次调用都会停掉并重启 `Ticker`，
+/// 导致每帧更新目标时 `elapsed` 归零而停滞），本追踪器在活跃期间保持单个 `Ticker`
+/// 连续步进，改变目标时无缝继承当前位置与实时速度；收敛后立即停掉 `Ticker`，
+/// 保证静止时零活动 `Ticker`。
+class SpringTracker extends ChangeNotifier {
+  final TickerProvider _vsync;
+  SpringDescription spring;
+  Tolerance tolerance;
+  late final Ticker _ticker;
+
+  double _value;
+  double _velocity = 0.0;
+  double _target;
+  SpringSimulation? _simulation;
+  Duration? _lastElapsed;
+  double _simOriginSeconds = 0.0;
+
+  SpringTracker({
+    required TickerProvider vsync,
+    required this.spring,
+    double initialValue = 0.0,
+    this.tolerance = AppMotion.normalizedTolerance,
+  })  : _vsync = vsync,
+        _value = initialValue,
+        _target = initialValue {
+    _ticker = _vsync.createTicker(_handleTick);
+  }
+
+  double get value => _value;
+  double get velocity => _velocity;
+  double get target => _target;
+  bool get isAnimating => _ticker.isActive;
+
+  /// 立刻落到 [value] 并停止 `Ticker`（静止零活动 `Ticker`，速度清零）。
+  void jumpTo(double value) {
+    _stopTicker();
+    _value = value;
+    _target = value;
+    _velocity = 0.0;
+    notifyListeners();
+  }
+
+  /// 停止追踪并停在当前位置，速度清零。
+  void stop() {
+    _stopTicker();
+    _target = _value;
+    _velocity = 0.0;
+  }
+
+  /// 将弹簧目标更新为 [to]；活跃期不重启 `Ticker`，无缝继承当前位置与实时速度。
+  void animateTo(
+    double to, {
+    double? velocity,
+    bool reduceMotion = false,
+  }) {
+    if (reduceMotion) {
+      jumpTo(to);
+      return;
+    }
+    final nextVelocity = velocity ?? _velocity;
+    if ((_value - to).abs() <= tolerance.distance &&
+        nextVelocity.abs() <= tolerance.velocity) {
+      jumpTo(to);
+      return;
+    }
+    _target = to;
+    _velocity = nextVelocity;
+    _simulation = SpringSimulation(
+      spring,
+      _value,
+      to,
+      nextVelocity,
+      snapToEnd: true,
+      tolerance: tolerance,
+    );
+    if (_ticker.isActive) {
+      // 保持当前 Ticker 连续走时：下一帧按真实间隔推进，避免连续拖动手势每帧重置 elapsed=0。
+      _simOriginSeconds = (_lastElapsed?.inMicroseconds ?? 0) /
+          Duration.microsecondsPerSecond;
+    } else {
+      _lastElapsed = null;
+      _simOriginSeconds = 0.0;
+      _ticker.start();
+    }
+  }
+
+  void _handleTick(Duration elapsed) {
+    final sim = _simulation;
+    if (sim == null) {
+      _stopTicker();
+      return;
+    }
+    final elapsedSeconds =
+        elapsed.inMicroseconds / Duration.microsecondsPerSecond;
+    final prevElapsed = _lastElapsed;
+    _lastElapsed = elapsed;
+    final t = prevElapsed == null
+        ? 0.0
+        : math.max(0.0, elapsedSeconds - _simOriginSeconds);
+    _value = sim.x(t);
+    _velocity = sim.dx(t);
+    if (sim.isDone(t)) {
+      _value = _target;
+      _velocity = 0.0;
+      _stopTicker();
+    }
+    notifyListeners();
+  }
+
+  void _stopTicker() {
+    _simulation = null;
+    _lastElapsed = null;
+    _simOriginSeconds = 0.0;
+    if (_ticker.isActive) {
+      _ticker.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+}
+
 /// 可随时打断的声明式单值弹簧容器。
 ///
 /// 持有当前值与实时速度；当 [target] 变化时从当前状态无缝衔接新目标，
-/// 静止时零活动 [Ticker]，系统「移除动画」开启时直接跳到终值。
+/// 即使连续逐帧变更目标也不重启 `Ticker`，静止时零活动 [Ticker]，
+/// 系统「移除动画」开启时直接跳到终值。
 class SpringValueBuilder extends StatefulWidget {
   final double target;
   final SpringDescription spring;
@@ -157,37 +288,43 @@ class SpringValueBuilder extends StatefulWidget {
 
 class _SpringValueBuilderState extends State<SpringValueBuilder>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController.unbounded(
+  late final SpringTracker _tracker = SpringTracker(
     vsync: this,
-    value: widget.target,
+    spring: widget.spring,
+    initialValue: widget.target,
+    tolerance: widget.tolerance,
   );
 
   @override
   void didUpdateWidget(covariant SpringValueBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.target != oldWidget.target) {
-      AppMotion.animateSpring(
-        _controller,
-        spring: widget.spring,
-        to: widget.target,
+    final paramsChanged = widget.spring != oldWidget.spring ||
+        widget.tolerance != oldWidget.tolerance;
+    if (paramsChanged) {
+      _tracker.spring = widget.spring;
+      _tracker.tolerance = widget.tolerance;
+    }
+    if (widget.target != oldWidget.target ||
+        (paramsChanged && _tracker.isAnimating)) {
+      _tracker.animateTo(
+        widget.target,
         reduceMotion: AppMotion.reduceMotion(context),
-        tolerance: widget.tolerance,
       );
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _tracker.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: _controller,
+      animation: _tracker,
       builder: (context, child) =>
-          widget.builder(context, _controller.value, child),
+          widget.builder(context, _tracker.value, child),
       child: widget.child,
     );
   }

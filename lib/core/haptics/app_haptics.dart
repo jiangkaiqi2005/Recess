@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// 语义化的触觉反馈分级（6 语义，映射见 `MainActivity.kt`）。
+/// 语义化的触觉反馈分级（6 语义，路由与映射见 `MainActivity.kt` / `NativeHaptics.kt`）。
 ///
-/// 在 Android 线性马达上走原生 `View.performHapticFeedback`（零 VIBRATE 权限，
-/// 自动遵循系统触感总开关）；在老版本或非 Android / 测试环境回退到 Flutter 内置
-/// [HapticFeedback]。
+/// 在 Android 上按厂商与马达能力统一调度（小米/ColorOS/Pixel 旗舰保留原生
+/// `View.performHapticFeedback(..., FLAG_IGNORE_VIEW_SETTING)` 并在失败时自动兜底；
+/// vivo/iQOO、华为、荣耀、三星与无预设效果机型直接经 `Vibrator` + 显式 `VibrationAttributes`
+/// 通道稳定出振）；非 Android 或测试环境回退到 Flutter 内置 [HapticFeedback]。
 enum HapticType {
   /// 极轻刻度：扫选、标尺、涂抹、翻周、步进、选择。
   tick('tick'),

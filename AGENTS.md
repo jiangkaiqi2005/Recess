@@ -23,7 +23,7 @@ flutter build appbundle --release                            # Android AAB
 
 ### Platform directories are gitignored
 
-`android/` is gitignored and regenerated via `flutter create . --platforms=android` after a fresh clone. Do not commit generated platform directories. Android widget integration code lives in `native_templates/android/` and is documented in `WIDGET_SETUP.md`. `MainActivity.kt`（原生触觉与小组件/更新通道）与 `AndroidManifest.xml`（含 `android:enableOnBackInvokedCallback="true"`）均以 `native_templates/android/` 为源码真源，任何修改必须同步到本机 `android/` 对应文件并保持一致。
+`android/` is gitignored and regenerated via `flutter create . --platforms=android` after a fresh clone. Do not commit generated platform directories. Android widget integration code lives in `native_templates/android/` and is documented in `WIDGET_SETUP.md`. `MainActivity.kt`、`NativeHaptics.kt`（跨厂商原生触觉与小组件/更新通道）与 `AndroidManifest.xml`（含 `VIBRATE` 权限与 `android:enableOnBackInvokedCallback="true"`）均以 `native_templates/android/` 为源码真源，任何修改必须同步到本机 `android/` 对应文件并保持一致。
 
 ### Generated files
 

@@ -325,4 +325,74 @@ void main() {
       expect(rightCap.left, 102.0);
     });
   });
+
+  group('SpringTracker 连续重设目标弹簧追踪器', () {
+    testWidgets('每 16 ms 连续改变目标时不会重置 Ticker 而停滞，收敛后自动停掉 Ticker',
+        (tester) async {
+      final tracker = SpringTracker(
+        vsync: tester,
+        spring: AppMotion.track,
+        initialValue: 17.0,
+      );
+      addTearDown(tracker.dispose);
+
+      // 连续 20 帧每帧更新目标（模拟高频手势拖动），值必须持续向目标推进而非冻结在 17.0。
+      for (var i = 1; i <= 20; i++) {
+        tracker.animateTo(17.0 - i * 0.5);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(tracker.value, lessThan(12.0));
+      expect(tracker.isAnimating, isTrue);
+
+      // 停止改变目标后自然收敛到终值 7.0，并立刻停掉 Ticker（静止零活动 Ticker）。
+      await tester.pumpAndSettle();
+      expect(tracker.value, closeTo(7.0, 0.001));
+      expect(tracker.velocity, 0.0);
+      expect(tracker.isAnimating, isFalse);
+    });
+
+    testWidgets('reduceMotion 为 true 时直接落到终值且不启动 Ticker', (tester) async {
+      final tracker = SpringTracker(
+        vsync: tester,
+        spring: AppMotion.track,
+        initialValue: 1.0,
+      );
+      addTearDown(tracker.dispose);
+
+      tracker.animateTo(12.0, reduceMotion: true);
+      expect(tracker.value, 12.0);
+      expect(tracker.isAnimating, isFalse);
+    });
+
+    testWidgets('SpringValueBuilder 动态切换 spring 参数时立即生效', (tester) async {
+      double latest = 0.0;
+      Widget buildApp(double target, SpringDescription spring) => MaterialApp(
+            home: SpringValueBuilder(
+              target: target,
+              spring: spring,
+              builder: (_, value, __) {
+                latest = value;
+                return const SizedBox.shrink();
+              },
+            ),
+          );
+
+      // 慢弹簧（settle 360 ms）起步。
+      await tester.pumpWidget(buildApp(0.0, AppMotion.settle));
+      await tester.pumpWidget(buildApp(10.0, AppMotion.settle));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 64));
+      final slowProgress = latest;
+
+      // 重置并用更快的 track（160 ms）切换后应明显更快推进。
+      await tester.pumpWidget(buildApp(0.0, AppMotion.settle));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(buildApp(10.0, AppMotion.track));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 64));
+      expect(latest, greaterThan(slowProgress));
+      await tester.pumpAndSettle();
+      expect(latest, closeTo(10.0, 0.001));
+    });
+  });
 }
