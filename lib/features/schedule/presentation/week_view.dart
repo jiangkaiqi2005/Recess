@@ -680,6 +680,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
                     pillRect: pillRect,
                     item: item,
                     brightness: brightness,
+                    context: context,
                   ),
                   resolveReturnTarget: resolvePageReturnAnchor,
                 ),

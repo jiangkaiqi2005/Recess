@@ -525,6 +525,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                                         item: item,
                                         brightness:
                                             Theme.of(context).brightness,
+                                        context: context,
                                       ),
                                       resolveReturnTarget:
                                           _resolveTitleMenuAnchor,
@@ -548,6 +549,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                                         item: item,
                                         brightness:
                                             Theme.of(context).brightness,
+                                        context: context,
                                       ),
                                       resolveReturnTarget:
                                           _resolveTitleMenuAnchor,
