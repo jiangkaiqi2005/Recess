@@ -177,10 +177,19 @@ void main() {
     expect(find.byType(FloatingActionButton), findsNothing);
     expect(find.text('测试学期'), findsNothing);
 
-    // 右侧 44 dp 胶囊包含搜索和设置两个图标。
+    // 右侧 44 dp 液态玻璃胶囊包含搜索和设置两个图标，与底栏复用同一 capsule 档位。
     final capsule = find.byKey(const Key('schedule-top-actions-capsule'));
     expect(capsule, findsOneWidget);
     expect(tester.getSize(capsule).height, 44.0);
+    final capsuleGlass = find.descendant(
+      of: capsule,
+      matching: find.byType(LiquidGlassSurface),
+    );
+    expect(capsuleGlass, findsOneWidget);
+    expect(
+      tester.widget<LiquidGlassSurface>(capsuleGlass).variant,
+      LiquidGlassVariant.capsule,
+    );
     final searchFinder = find.byTooltip('搜索课程');
     final settingsFinder = find.byTooltip('设置');
     expect(searchFinder, findsOneWidget);
