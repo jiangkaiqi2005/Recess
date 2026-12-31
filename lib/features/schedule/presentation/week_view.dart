@@ -30,6 +30,7 @@ import 'package:recess/features/schedule/presentation/schedule_anchor_registry.d
 import 'package:recess/features/schedule/presentation/schedule_zoom_controller.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/course_palette_provider.dart';
+import 'package:recess/features/settings/application/current_time_line_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'course_detail_sheet.dart';
 
@@ -265,6 +266,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
   @override
   Widget build(BuildContext context) {
     final paletteStyle = ref.watch(coursePaletteStyleProvider);
+    final timeLineSettings = ref.watch(currentTimeLineSettingsProvider);
     final courseIndexAsync = ref.watch(courseWeekIndexProvider);
     final sectionTimes = ref.watch(sectionTimesProvider);
     final maxTimedSection = ref.watch(maxTimedSectionProvider);
@@ -379,6 +381,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
                             todayWeekday: todayWeekday,
                             pageIndex: pageIndex,
                             paletteStyle: paletteStyle,
+                            timeLineSettings: timeLineSettings,
                           );
                         },
                       );
@@ -395,6 +398,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
                       todayWeekday: todayWeekday,
                       pageIndex: pageIndex,
                       paletteStyle: paletteStyle,
+                      timeLineSettings: timeLineSettings,
                     );
                   },
                 ),
@@ -428,6 +432,7 @@ class _WeekViewState extends ConsumerState<WeekView> {
     required int todayWeekday,
     required int pageIndex,
     required CoursePaletteStyle paletteStyle,
+    required CurrentTimeLineSettings timeLineSettings,
   }) {
     final cardStyle = CourseCardStyle.of(context, paletteStyle: paletteStyle);
     final zoomController = widget.zoomController;
@@ -525,6 +530,10 @@ class _WeekViewState extends ConsumerState<WeekView> {
                                 gridMetrics: _gridMetrics,
                                 zoomController: zoomController,
                                 scrollController: _scrollController,
+                                showWeekTimeLine:
+                                    timeLineSettings.showInWeekView,
+                                showDayTimeLine:
+                                    timeLineSettings.showInDayView,
                                 onTapCourse: handleTapCourse,
                                 onLongPressCourse: handleLongPressCourse,
                               )
@@ -886,6 +895,8 @@ class _LiveTodayColumn extends StatefulWidget {
   final _GridMetrics gridMetrics;
   final ScheduleZoomController? zoomController;
   final ScrollController scrollController;
+  final bool showWeekTimeLine;
+  final bool showDayTimeLine;
   final _CourseTapHandler onTapCourse;
   final _CourseLongPressHandler onLongPressCourse;
 
@@ -902,6 +913,8 @@ class _LiveTodayColumn extends StatefulWidget {
     required this.gridMetrics,
     required this.zoomController,
     required this.scrollController,
+    required this.showWeekTimeLine,
+    required this.showDayTimeLine,
     required this.onTapCourse,
     required this.onLongPressCourse,
   });
@@ -977,6 +990,8 @@ class _LiveTodayColumnState extends State<_LiveTodayColumn> {
       courseStatuses: statuses,
       currentTimeOffset: nowOffset,
       currentTime: _now,
+      showWeekTimeLine: widget.showWeekTimeLine,
+      showDayTimeLine: widget.showDayTimeLine,
       onTapCourse: widget.onTapCourse,
       onLongPressCourse: widget.onLongPressCourse,
     );
@@ -1529,6 +1544,8 @@ class _DayColumn extends StatefulWidget {
   final Map<String, CourseStatus> courseStatuses;
   final double? currentTimeOffset;
   final DateTime? currentTime;
+  final bool showWeekTimeLine;
+  final bool showDayTimeLine;
   final _CourseTapHandler onTapCourse;
   final _CourseLongPressHandler onLongPressCourse;
 
@@ -1548,6 +1565,8 @@ class _DayColumn extends StatefulWidget {
     this.courseStatuses = const {},
     this.currentTimeOffset,
     this.currentTime,
+    this.showWeekTimeLine = false,
+    this.showDayTimeLine = false,
     required this.onTapCourse,
     required this.onLongPressCourse,
   });
@@ -1840,7 +1859,12 @@ class _DayColumnState extends State<_DayColumn> {
   Widget build(BuildContext context) {
     final timeOffset = widget.currentTimeOffset;
     final zoomController = widget.zoomController;
-    if (widget.courses.isEmpty && timeOffset == null && zoomController == null) {
+    final shouldMountTimeIndicator = timeOffset != null &&
+        (widget.showWeekTimeLine ||
+            (widget.showDayTimeLine && zoomController != null));
+    if (widget.courses.isEmpty &&
+        !shouldMountTimeIndicator &&
+        zoomController == null) {
       return SizedBox(height: widget.totalHeight);
     }
     final reduceMotion = AppMotion.reduceMotion(context);
@@ -1937,13 +1961,15 @@ class _DayColumnState extends State<_DayColumn> {
                 ),
               for (final course in widget.courses)
                 _positionedCard(course, reduceMotion),
-              if (timeOffset != null)
+              if (shouldMountTimeIndicator)
                 _CurrentTimeIndicator(
                   top: timeOffset,
                   currentTime: widget.currentTime,
                   pageIndex: widget.pageIndex,
                   dayIndex: widget.dayIndex,
                   zoomController: zoomController,
+                  showInWeekView: widget.showWeekTimeLine,
+                  showInDayView: widget.showDayTimeLine,
                 ),
             ],
           ),
@@ -2097,13 +2123,15 @@ class _EmptyDayPrompt extends StatelessWidget {
   }
 }
 
-/// 今日列的当前时刻细线与起点圆点；单日态横贯整列并在左侧淡入当前时刻胶囊（零重建）。
+/// 今日列的当前时刻细线与起点圆点；按整周/单日独立开关显隐，缩放过渡期间平滑淡入淡出（零重建）。
 class _CurrentTimeIndicator extends StatelessWidget {
   final double top;
   final DateTime? currentTime;
   final int pageIndex;
   final int dayIndex;
   final ScheduleZoomController? zoomController;
+  final bool showInWeekView;
+  final bool showInDayView;
 
   const _CurrentTimeIndicator({
     required this.top,
@@ -2111,10 +2139,41 @@ class _CurrentTimeIndicator extends StatelessWidget {
     required this.pageIndex,
     required this.dayIndex,
     required this.zoomController,
+    required this.showInWeekView,
+    required this.showInDayView,
   });
+
+  Widget _buildTimeLabel(ColorScheme scheme, Color primary, String timeText) {
+    return Container(
+      key: const Key('week-view-now-time-label'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 6,
+        vertical: 1.5,
+      ),
+      decoration: BoxDecoration(
+        color: primary,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        timeText,
+        softWrap: false,
+        style: TextStyle(
+          fontSize: 10.5,
+          height: 1.15,
+          fontWeight: FontWeight.w700,
+          color: scheme.onPrimary,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!showInWeekView && !showInDayView) {
+      return const SizedBox.shrink();
+    }
+
     final scheme = Theme.of(context).colorScheme;
     final primary = scheme.primary;
     final timeText = currentTime != null ? formatClockHHmm(currentTime!) : null;
@@ -2136,6 +2195,7 @@ class _CurrentTimeIndicator extends StatelessWidget {
     );
 
     final line = Container(
+      width: double.infinity,
       height: 1.6,
       decoration: BoxDecoration(
         color: primary.withValues(alpha: 0.85),
@@ -2143,7 +2203,9 @@ class _CurrentTimeIndicator extends StatelessWidget {
       ),
     );
 
-    if (zoom == null || timeText == null) {
+    // 独立挂载的周视图（无单日缩放控制器）仅受「课表页当前时刻线」控制。
+    if (zoom == null) {
+      if (!showInWeekView) return const SizedBox.shrink();
       return Positioned(
         key: const Key('week-view-now-indicator'),
         top: math.max(0, top - 3.5),
@@ -2160,6 +2222,64 @@ class _CurrentTimeIndicator extends StatelessWidget {
       );
     }
 
+    // 仅课表页开启：整周态显示，放大进入单日时随 narrowOpacity 平滑淡出并卸载。
+    if (showInWeekView && !showInDayView) {
+      return ValueListenableBuilder<bool>(
+        valueListenable: zoom.mountNarrowNotifier,
+        builder: (context, showNarrow, _) {
+          if (!showNarrow) return const SizedBox.shrink();
+          return Positioned(
+            key: const Key('week-view-now-indicator'),
+            top: math.max(0, top - 3.5),
+            left: -2,
+            right: 1,
+            child: IgnorePointer(
+              child: FadeTransition(
+                opacity: zoom.narrowOpacityAnimation,
+                child: Row(
+                  children: [
+                    narrowDot,
+                    Expanded(child: line),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    // 仅今日页开启：整周态卸载隐藏，进入今天单日时随 wideOpacity 平滑淡入细线与时刻标签。
+    if (!showInWeekView && showInDayView) {
+      return ValueListenableBuilder<bool>(
+        valueListenable: zoom.mountWideFor(pageIndex, dayIndex),
+        builder: (context, showWide, _) {
+          if (!showWide) return const SizedBox.shrink();
+          return Positioned(
+            key: const Key('week-view-now-indicator'),
+            top: math.max(0, top - 9.0),
+            left: -2,
+            right: 1,
+            height: 18,
+            child: IgnorePointer(
+              child: FadeTransition(
+                opacity: zoom.wideOpacityAnimation,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    line,
+                    if (timeText != null)
+                      _buildTimeLabel(scheme, primary, timeText),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    // 两项均开启：细线全程连续，整周起点圆点与单日左侧时刻标签在缩放过渡期交叉淡换。
     return Positioned(
       key: const Key('week-view-now-indicator'),
       top: math.max(0, top - 9.0),
@@ -2170,7 +2290,6 @@ class _CurrentTimeIndicator extends StatelessWidget {
         child: Stack(
           alignment: Alignment.centerLeft,
           children: [
-            // 横贯整列的主色细线 + 整周态起点圆点
             Row(
               children: [
                 FadeTransition(
@@ -2180,38 +2299,17 @@ class _CurrentTimeIndicator extends StatelessWidget {
                 Expanded(child: line),
               ],
             ),
-            // 单日态左侧时刻文字胶囊
-            ValueListenableBuilder<bool>(
-              valueListenable: zoom.mountWideFor(pageIndex, dayIndex),
-              builder: (context, showWide, _) {
-                if (!showWide) return const SizedBox.shrink();
-                return FadeTransition(
-                  opacity: zoom.wideOpacityAnimation,
-                  child: Container(
-                    key: const Key('week-view-now-time-label'),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: primary,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      timeText,
-                      softWrap: false,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        height: 1.15,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onPrimary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
+            if (timeText != null)
+              ValueListenableBuilder<bool>(
+                valueListenable: zoom.mountWideFor(pageIndex, dayIndex),
+                builder: (context, showWide, _) {
+                  if (!showWide) return const SizedBox.shrink();
+                  return FadeTransition(
+                    opacity: zoom.wideOpacityAnimation,
+                    child: _buildTimeLabel(scheme, primary, timeText),
+                  );
+                },
+              ),
           ],
         ),
       ),

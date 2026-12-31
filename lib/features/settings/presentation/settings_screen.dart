@@ -16,6 +16,7 @@ import 'package:recess/features/notification/application/reminder_settings_provi
 import 'package:recess/features/update/application/app_update_controller.dart';
 import 'package:recess/features/update/presentation/update_dialog.dart';
 import '../application/course_palette_provider.dart';
+import '../application/current_time_line_provider.dart';
 import '../application/haptics_settings_provider.dart';
 import '../application/theme_mode_provider.dart';
 import 'section_time_editor.dart';
@@ -38,6 +39,7 @@ class SettingsScreen extends ConsumerWidget {
     final mode = ref.watch(themeModeProvider);
     final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final hapticsEnabled = ref.watch(hapticsEnabledProvider);
+    final timeLineSettings = ref.watch(currentTimeLineSettingsProvider);
     final reminder = ref.watch(reminderSettingsProvider);
     final appUpdate = ref.watch(appUpdateControllerProvider);
     return Scaffold(
@@ -77,6 +79,32 @@ class SettingsScreen extends ConsumerWidget {
                   .read(hapticsEnabledProvider.notifier)
                   .setEnabled(enabled);
               if (enabled) AppHaptics.press();
+            },
+          ),
+          SwitchListTile(
+            key: const Key('settings-week-current-time-line-switch'),
+            secondary: const Icon(Icons.view_week_outlined),
+            title: const Text('课表页当前时刻线'),
+            subtitle: const Text('在整周课表当前周今天位置显示当前时刻细线'),
+            value: timeLineSettings.showInWeekView,
+            onChanged: (enabled) async {
+              AppHaptics.press();
+              await ref
+                  .read(currentTimeLineSettingsProvider.notifier)
+                  .setShowInWeekView(enabled);
+            },
+          ),
+          SwitchListTile(
+            key: const Key('settings-day-current-time-line-switch'),
+            secondary: const Icon(Icons.today_outlined),
+            title: const Text('今日页当前时刻线'),
+            subtitle: const Text('在单日视图今天位置显示当前时刻细线与时刻标签'),
+            value: timeLineSettings.showInDayView,
+            onChanged: (enabled) async {
+              AppHaptics.press();
+              await ref
+                  .read(currentTimeLineSettingsProvider.notifier)
+                  .setShowInDayView(enabled);
             },
           ),
           const Divider(height: 1),
