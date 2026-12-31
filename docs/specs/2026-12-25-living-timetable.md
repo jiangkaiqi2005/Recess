@@ -193,7 +193,7 @@
 | `exit` | 200 ms | 0 | 收起 |
 | `track` | 160 ms | 0 | 气泡、鱼眼等跟手平滑 |
 
-震动按语义定义，由 `MainActivity.kt` 映射到 `performHapticFeedback`：
+震动按语义定义，由 `MainActivity.kt` + `NativeHaptics.kt` 按厂商与马达能力统一派发（声明普通安装期权限 `android.permission.VIBRATE`，无运行时弹窗）：小米（HyperOS）/ ColorOS / 魅族 / Pixel 等系统触感开启且支持预设效果的机型优先沿用 `View.performHapticFeedback(..., FLAG_IGNORE_VIEW_SETTING)` 并在返回 `false` 时自动回退 `Vibrator`；vivo / iQOO（OriginOS）直走 `Vibrator` 短脉冲/波形 + 显式 `USAGE_MEDIA`（规避 OriginOS 吞掉 `KEYBOARD_TAP`/`Prebaked`/`Composition` 及 `USAGE_UNKNOWN`/`USAGE_TOUCH` 拦截），异常时回退 `CONTEXT_CLICK` / `LONG_PRESS`；华为、荣耀、三星与无预设效果低端机按 `Composition` 原语 → `createPredefined`（非三星）→ 定时脉冲/波形依次派发。
 
 | 语义 | API 34+ | API 30–33 | API < 30 | 小米 14 效果 | 用于 |
 | --- | --- | --- | --- | --- | --- |
@@ -230,6 +230,6 @@
 
 ## 8. 不做
 
-- 不新增依赖、不新增权限、不改数据库和导入逻辑。
+- 不新增第三方依赖、不新增运行时敏感权限（仅声明普通安装期 `VIBRATE` 权限以保障跨厂商稳定触觉）、不改数据库和导入逻辑。
 - 不做拖动调课、双指缩放、课程卡片入场动画。
 - 不加光晕、渐变文字、粒子等装饰效果。

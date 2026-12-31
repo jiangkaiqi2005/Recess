@@ -25,6 +25,7 @@ flutter pub get
 | `native_templates/android/app/build.gradle.kts` | `android/app/build.gradle.kts` |
 | `native_templates/android/app/src/main/AndroidManifest.xml` | `android/app/src/main/AndroidManifest.xml` |
 | `native_templates/android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt` | `android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/MainActivity.kt` |
+| `native_templates/android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/NativeHaptics.kt` | `android/app/src/main/kotlin/io/github/jiangkaiqi2005/recess/NativeHaptics.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetProvider.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetProvider.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetSizeProviders.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/CourseWidgetSizeProviders.kt` |
 | `native_templates/android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetRatio.kt` | `android/app/src/main/java/io/github/jiangkaiqi2005/recess/WidgetRatio.kt` |
@@ -38,6 +39,7 @@ flutter pub get
 | `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetTextTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetTextTest.kt` |
 | `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetDataTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetDataTest.kt` |
 | `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetRatioTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/WidgetRatioTest.kt` |
+| `native_templates/android/app/src/test/java/io/github/jiangkaiqi2005/recess/NativeHapticsTest.kt` | `android/app/src/test/java/io/github/jiangkaiqi2005/recess/NativeHapticsTest.kt` |
 | `native_templates/android/app/src/main/res/xml/course_widget_info.xml` | `android/app/src/main/res/xml/course_widget_info.xml` |
 | `native_templates/android/app/src/main/res/xml/course_widget_{3x2,2x3,4x2,4x4}_info.xml` | `android/app/src/main/res/xml/`（四份尺寸配置，文件名不变） |
 | `native_templates/android/app/src/main/res/layout/course_widget.xml` | `android/app/src/main/res/layout/course_widget.xml` |

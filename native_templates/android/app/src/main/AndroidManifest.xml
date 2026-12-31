@@ -1,6 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 普通安装期权限（无运行时弹窗）：支持跨厂商 Vibrator / VibrationEffect 稳定触觉反馈。 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 应用内下载 APK 后调起系统安装器；普通应用仍必须由用户确认安装。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 仅使用普通交互式安装和应用私有目录，合并时移除不需要的权限。 -->
