@@ -17,6 +17,7 @@ import 'package:recess/data/repositories/semester_repository.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/week_ruler_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
+import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 
 void main() {
@@ -355,12 +356,33 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(haptics, ['open']);
-      // 占位高度严格保持不变，零 BackdropFilter。
+      // 占位高度严格保持不变；周标尺本体与网格无 BackdropFilter，隐藏后的底栏同步暂停实时采样。
       expect(
         tester.getSize(find.byKey(const Key('schedule-bottom-bar'))).height,
         barHeightBefore,
       );
-      expect(find.byType(BackdropFilter), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('week-ruler-bar')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(WeekView),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      for (final bf in tester.widgetList<BackdropFilter>(
+        find.descendant(
+          of: find.byKey(const Key('schedule-bottom-bar')),
+          matching: find.byType(BackdropFilter),
+        ),
+      )) {
+        expect(bf.enabled, isFalse);
+      }
 
       // 标尺展开为 (360 - 32) × 96，且刚展开停留在第 17 周不跳周！
       final rulerSize =

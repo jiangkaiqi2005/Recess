@@ -665,7 +665,13 @@ void main() {
         ),
         findsNothing,
       );
-      expect(find.byType(BackdropFilter), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(WeekView),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
     }
 
     testWidgets('热路径 1（翻周）：30 门课拖动与甩动翻周全过程已挂载 WeekView 与 CourseCard 重建次数为 0 且不缩放整页',

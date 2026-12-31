@@ -13,6 +13,7 @@ import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/motion/app_motion.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/semester_repository.dart';
@@ -159,7 +160,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('新顶栏结构、44 dp 右侧胶囊与居中悬浮底栏布局完整且无旧入口/无 BackdropFilter',
+  testWidgets('新顶栏结构、44 dp 右侧胶囊与居中液态玻璃底栏布局完整且无旧入口、周视图零 BackdropFilter',
       (tester) async {
     final pushed = <String>[];
     await pumpSchedule(tester, withRouter: true, pushedRoutes: pushed);
@@ -189,7 +190,7 @@ void main() {
       lessThan(tester.getCenter(settingsFinder).dx),
     );
 
-    // 悬浮底栏仅保留居中的 192×56 双段胶囊，无加号按钮，不含 BackdropFilter。
+    // 悬浮底栏仅保留居中的 192×56 液态玻璃双段胶囊，无加号按钮、无后方 88% 遮罩；周视图零 BackdropFilter。
     final dock = find.byKey(const Key('schedule-dock-capsule'));
     expect(dock, findsOneWidget);
     expect(find.byKey(const Key('schedule-dock-plus')), findsNothing);
@@ -199,9 +200,18 @@ void main() {
     final barSlotWidth =
         tester.getSize(find.byKey(const Key('schedule-bottom-bar'))).width;
     expect(tester.getCenter(dock).dx, closeTo(barSlotWidth * 0.5, 0.5));
+    final dockGlass = find.descendant(
+      of: dock,
+      matching: find.byType(LiquidGlassSurface),
+    );
+    expect(dockGlass, findsOneWidget);
+    expect(
+      tester.widget<LiquidGlassSurface>(dockGlass).variant,
+      LiquidGlassVariant.capsule,
+    );
     expect(
       find.descendant(
-        of: find.byKey(const Key('schedule-bottom-bar')),
+        of: find.byType(WeekView),
         matching: find.byType(BackdropFilter),
       ),
       findsNothing,
@@ -224,12 +234,14 @@ void main() {
     expect(calIcon.day, today.day);
     expect(calIcon.filled, isFalse);
 
-    // 选中段「课表」图标与文字使用主色 primary，未选中段使用 onSurfaceVariant。
+    // 玻璃态下选中段「课表」使用主色 primary，未选中段使用高可读前景与微弱光晕保持压在彩块上清晰。
     final scheme = Theme.of(tester.element(dock)).colorScheme;
     final scheduleLabel = tester.widget<Text>(find.text('课表'));
     final todayLabel = tester.widget<Text>(find.text('今日'));
     expect(scheduleLabel.style?.color, scheme.primary);
-    expect(todayLabel.style?.color, scheme.onSurfaceVariant);
+    expect(todayLabel.style?.color, scheme.onSurface.withValues(alpha: 0.86));
+    expect(scheduleLabel.style?.shadows, isNotEmpty);
+    expect(todayLabel.style?.shadows, isNotEmpty);
     expect(calIcon.onFilledColor, scheme.onPrimary);
 
     // 点击设置触发 press 震动并打开页面。
