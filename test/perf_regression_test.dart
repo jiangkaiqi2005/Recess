@@ -10,11 +10,14 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/motion/app_motion.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
+import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/course_repository.dart';
 import 'package:recess/data/repositories/semester_repository.dart';
+import 'package:recess/features/course/application/course_platforms_provider.dart';
 import 'package:recess/features/course/presentation/course_edit_screen.dart';
 import 'package:recess/features/import/application/import_provider.dart';
 import 'package:recess/features/import/domain/import_course.dart';
@@ -606,6 +609,8 @@ void main() {
     Future<void> pumpThirtyCourseSchedule(
       WidgetTester tester, {
       ValueNotifier<double>? indicatorProgress,
+      LiquidGlassCapability? capability,
+      bool highContrast = false,
     }) async {
       SharedPreferences.setMockInitialValues({});
       AppHaptics.resetForTest();
@@ -641,19 +646,39 @@ void main() {
           scheduleFullWeekCoursesProvider.overrideWith(
             (ref) => Stream.value(const []),
           ),
+          coursePlatformsProvider.overrideWith(
+            (ref, key) => Stream.value(const []),
+          ),
         ],
       );
       addTearDown(container.dispose);
 
+      Widget app = MaterialApp(
+        home: ScheduleScreen(
+          now: () => fixedNow,
+          dockIndicatorProgress: indicatorProgress,
+        ),
+      );
+      if (highContrast) {
+        app = MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 760),
+            highContrast: true,
+          ),
+          child: app,
+        );
+      }
+      if (capability != null) {
+        app = LiquidGlassCapabilityScope(
+          capability: capability,
+          child: app,
+        );
+      }
+
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            home: ScheduleScreen(
-              now: () => fixedNow,
-              dockIndicatorProgress: indicatorProgress,
-            ),
-          ),
+          child: app,
         ),
       );
       await tester.pumpAndSettle();
@@ -961,5 +986,153 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'ADR 0004 修订红线守护：30 门课 WeekView 零 BackdropFilter/LayoutBuilder、静止零 Ticker；五类悬浮面走统一 LiquidGlassSurface 且无障碍全屏零 BackdropFilter',
+      (tester) async {
+        // 1. 常态（frostedFallback）：30 门课 WeekView 严格零模糊/零 LayoutBuilder，
+        //    五类悬浮面按档位挂载统一 LiquidGlassSurface，StaticBlurBackdrop 自身零 BackdropFilter，全部静止零 Ticker。
+        await pumpThirtyCourseSchedule(tester);
+
+        expect(
+          tester
+              .widget<LiquidGlassSurface>(
+                find.descendant(
+                  of: find.byKey(const Key('schedule-dock-capsule')),
+                  matching: find.byType(LiquidGlassSurface),
+                ),
+              )
+              .variant,
+          LiquidGlassVariant.capsule,
+        );
+        expect(
+          tester
+              .widget<LiquidGlassSurface>(
+                find.descendant(
+                  of: find.byKey(const Key('schedule-top-actions-capsule')),
+                  matching: find.byType(LiquidGlassSurface),
+                ),
+              )
+              .variant,
+          LiquidGlassVariant.capsule,
+        );
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        // 标题胶囊菜单（capsule）+ 静态模糊零 BackdropFilter
+        await tester.tap(find.byKey(const Key('schedule-week-menu')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(StaticBlurBackdrop),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('glass-pill-menu-overlay')),
+            matching: find.byType(LiquidGlassSurface),
+          ),
+          findsWidgets,
+        );
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        // 跳到第几周 -> 周标尺与悬浮气泡（regularRuler）
+        await tester.tap(find.text('跳到第几周'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<LiquidGlassSurface>(
+                find.descendant(
+                  of: find.byKey(const Key('week-ruler-bar')),
+                  matching: find.byType(LiquidGlassSurface),
+                ),
+              )
+              .variant,
+          LiquidGlassVariant.regularRuler,
+        );
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        // 课程详情卡片（thickDetail）+ 静态模糊零 BackdropFilter
+        await tester.tap(find.byType(CourseCard).first);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byType(StaticBlurBackdrop),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+        expect(
+          tester
+              .widget<LiquidGlassSurface>(
+                find.descendant(
+                  of: find.byKey(const Key('course-detail-card')),
+                  matching: find.byType(LiquidGlassSurface),
+                ),
+              )
+              .variant,
+          LiquidGlassVariant.thickDetail,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(WeekView),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        // 2. 无障碍实色档（系统 highContrast 与 reduceTransparency）：
+        //    全课表页（含底栏、顶栏胶囊、周标尺、标题胶囊菜单、课程详情卡片）全面降级为零 BackdropFilter 与零静止 Ticker。
+        for (final viaHighContrast in const [true, false]) {
+          await pumpThirtyCourseSchedule(
+            tester,
+            highContrast: viaHighContrast,
+            capability: viaHighContrast
+                ? null
+                : const LiquidGlassCapability(
+                    supportsShaderFilter: true,
+                    shaderReady: true,
+                    reduceTransparency: true,
+                  ),
+          );
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+
+          // 打开标题菜单 -> 仍全屏零 BackdropFilter
+          await tester.tap(find.byKey(const Key('schedule-week-menu')));
+          await tester.pumpAndSettle();
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+
+          // 进入周标尺 -> 仍全屏零 BackdropFilter
+          await tester.tap(find.text('跳到第几周'));
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('week-ruler-bar')), findsOneWidget);
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+
+          // 打开课程详情 -> 仍全屏零 BackdropFilter
+          await tester.tap(find.byType(CourseCard).first);
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('course-detail-card')), findsOneWidget);
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          // 冲刷 Riverpod UncontrolledProviderScope autoDispose 卸载时排队的 0ms 清理定时器。
+          await tester.pump(const Duration(milliseconds: 1));
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
   });
 }

@@ -1,6 +1,6 @@
-# 课表物理弹簧动效、静态模糊与原生触觉架构
+# 课表物理弹簧动效、液态玻璃悬浮层、静态模糊与原生触觉架构
 
-Recess 课表页采用「一切从手指下长出来」的交互体系（见 [2026-12-25-living-timetable.md](../specs/2026-12-25-living-timetable.md)）：所有空间变形都从触发元素原地长出、随时可打断反向并继承实时速度，同时配备跨厂商稳定的 Android 原生分层触觉与零 `BackdropFilter` 静态景深，确保在 Impeller（以一加 8、Android 13、90 Hz、30 门课为基准）上不触发中文字形图集重建掉帧，且不申请运行时敏感权限。
+Recess 课表页采用「一切从手指下长出来」的交互体系（见 [2026-12-25-living-timetable.md](../specs/2026-12-25-living-timetable.md)）：所有空间变形都从触发元素原地长出、随时可打断反向并继承实时速度，同时配备跨厂商稳定的 Android 原生分层触觉、`StaticBlurBackdropHost` 一次性静态背景景深，以及面向课表主页 5 类悬浮控件与浮层的统一 `LiquidGlassSurface` 受控液态玻璃层；课表网格（`WeekView`）与课程卡片始终保持实色零实时模糊、零 `LayoutBuilder` 且静止零活动 `Ticker`，不触发中文字形图集重建掉帧，且不申请运行时敏感权限。
 
 ## Decision
 
@@ -18,8 +18,11 @@ Recess 课表页采用「一切从手指下长出来」的交互体系（见 [20
    - `HapticThrottle` 强制 `tick` 最小间隔 40 ms，`open`/`grab`/`success`/`error` 强震后 80 ms 内屏蔽 `tick`，防止高频刻度打断强震动；所有震动统一经 `AppHaptics` 派发并受「触感反馈」总开关控制。
    - 交互入口语义约定：底栏点击与指示器拖动跨段、开关、手指点按网格课程卡片或整周课色条打开详情（`handleTapCourse` / `_AllDayCourseBarState._handleTap`）、点课表顶栏「设置」图标、点设置页可点选项行均触发一次 `press`；长按课程卡片只走 `grab` 不在松手补 `press`；搜索结果程序化打开详情、点搜索图标、关闭浮层、删除确认框均静默。
 
-3. **一次性静态模糊背景，全仓零 `BackdropFilter`（`lib/core/widgets/static_blur_backdrop.dart`）**
-   - 浮层打开前通过 `StaticBlurBackdropHost` 对课表 `RepaintBoundary` 以低像素比（0.33）同步 `toImageSync` 截屏一次，并用 `PictureRecorder` 离屏模糊（`sigma 5`）一次生成静态 `ui.Image`，作为 `RawImage` + 主题压暗（浅色 17%、深色 40%）淡入；截图失败或无宿主时静默退化为纯压暗，全仓零 `BackdropFilter`。
+3. **一次性静态背景景深 + 受控液态玻璃悬浮层边界修订（`static_blur_backdrop.dart` + `liquid_glass_surface.dart` + `liquid_glass_tokens.dart` + `shaders/liquid_glass.frag`）**
+   - **全屏静态景深背景（`StaticBlurBackdropHost` / `StaticBlurBackdrop`）**：浮层（胶囊菜单、课程详情卡片）打开前对包住顶栏、课表网格与悬浮底栏的 `RepaintBoundary` 以低像素比（0.33）同步 `toImageSync` 截屏一次，并用 `PictureRecorder` 离屏模糊（`sigma 5`）一次生成静态 `ui.Image`，作为 `RawImage` + 主题压暗（浅色 17%、深色 40%）淡入；截图失败或无宿主时静默退化为纯压暗。`StaticBlurBackdrop` 自身严格零 `BackdropFilter`，且打开浮层时底栏随课表网格一并退入该静态模糊与压暗层下方。
+   - **局部修订（Spec #19，将原「全仓零实时 `BackdropFilter`」调整为有边界的悬浮层例外）**：**课表网格（`WeekView`）与全部课程卡片严禁使用实时模糊、零 `LayoutBuilder`、零静止活动 `Ticker`**；仅允许课表主页 5 类悬浮控件与浮层——① 底部双段导航胶囊（取消后方 88% 淡出遮罩）、② 顶栏右侧搜索/设置胶囊、③ 周标尺及悬浮气泡、④ 标题与课程卡片胶囊菜单、⑤ 课程详情卡片正文（普通课与整周课共用）——经核心统一组件 `LiquidGlassSurface` 使用受控实时 `BackdropFilter` / Impeller `ui.ImageFilter.shader`，禁止各业务页面散落手写模糊或高光参数。
+   - **按信息密度三级光学档位与 `BackdropGroup` 共享**：`capsule`（底栏、顶栏胶囊、菜单胶囊，低模糊高通透 + Capsule SDF 边缘透镜折射 + 双弧镜面高光环）、`regularRuler`（周标尺与气泡，`.regular` 护眼衬底 + 边缘曲率折射）、`thickDetail`（课程详情卡片正文，82%–88% 高可读厚磨砂 + 镜面高光倒角边，显式禁用边缘透镜位移以免扭曲正文）。同层互不重叠的多颗悬浮胶囊（胶囊菜单多项、周标尺与气泡）经 `BackdropGroup` 共享单次 backdrop 读取；在局部透明淡入/退场期间自动暂停实时 `BackdropFilter`，避开 `OpacityLayer` `saveLayer` 隔离。
+   - **解除一加 8 90 Hz 硬性阻塞并强制保留三级自动降级**：解除早期「以一加 8 90 Hz 为上限禁止任何悬浮面使用实时玻璃滤镜」的硬性阻塞，以现代 Impeller 机型作为液态玻璃体验基准，同时强制保留运行期三级自动降级——系统开启高对比度或减弱透明度时降级为 `accessibilitySolid`（高对比不透明表面 + 清晰边框，全页零 `BackdropFilter`）；非 Impeller / 着色器未就绪或 `thickDetail` 档自动走 `frostedFallback`（有界高斯磨砂 + 提饱和 + 镜面高光边）；Impeller 就绪且允许折射时启用 `liquidShader`。
 
 4. **按钮/胶囊/卡片长成整页与 Android 14+ 预测式返回（`lib/core/motion/page_morph.dart` + `AndroidManifest.xml`）**
    - `PageMorphCoordinator` 与 `go_router` 的 `state.extra` 解耦，在二级页进出时经 `MorphPageRoute` 驱动等比缩放；缩放全程启用 `SnapshotWidget`（动画期开、静止期关），规避 Impeller 缩放大量中文文本反复重建字形图集。含 WebView 的 `/import/webview` 及二级进三级页面保持平台默认转场。
@@ -34,7 +37,7 @@ Recess 课表页采用「一切从手指下长出来」的交互体系（见 [20
 ## Considered Options
 
 - **继续使用归一化 `SpringCurve` 与自定义横移路由**：固定时长曲线无法在动画中途继承速度反向，打断必跳变；自定义横移路由还破坏 Android 14+ 系统预测式返回，已废弃删除。
-- **使用逐帧 `BackdropFilter` 模糊**：放在 `Opacity` 内无效，逐帧改模糊半径在低中端 GPU 上耗时高；改为一次低分辨率离屏静态模糊后，帧耗时与纯图淡入相当。
+- **全屏压暗层使用逐帧 `BackdropFilter` 模糊 vs 仅 5 类悬浮面受控使用统一液态玻璃**：全屏浮层背景景深若用逐帧 `BackdropFilter`（且放进 `Opacity` 内会触发 `saveLayer` 隔离）开销高且易失效，因此背景景深继续维持一次低分辨率离屏静态模糊；而课表主页 5 类面积受控的悬浮控件与浮层经统一 `LiquidGlassSurface` + `BackdropGroup` + 三级自动降级启用液态玻璃，解除一加 8 90 Hz 硬性阻塞的同时保住 `WeekView` 与课程卡片零实时模糊底线。
 - **仅使用 `View.performHapticFeedback` 或 Flutter 内置 `HapticFeedback`**：实测在 vivo/iQOO（OriginOS）、华为（HarmonyOS）、荣耀（MagicOS）、三星（One UI）及 `mSupportedEffects=[]` 的低端机型上大量常量会静默无振；改用普通 `VIBRATE` 权限（无运行时弹窗）+ 厂商分级路由后，既保留小米/ColorOS 等原厂手感，又保证全机型稳定出振。
 - **给整张 `WeekView` 做 `Transform.scale` 或引入 `LayoutBuilder`**：一加 8 真机实测会引发 Impeller 中文字形图集反复重建与大量卡片重建，已由 `CustomMultiChildLayout` + `SnapshotWidget` 替代。
 
@@ -42,4 +45,4 @@ Recess 课表页采用「一切从手指下长出来」的交互体系（见 [20
 
 - 仅声明普通安装期权限 `android.permission.VIBRATE`（无运行时敏感弹窗），所有震动统一受应用内「触感反馈」开关控制，并在无马达设备与测试环境透明处理。
 - **`native_templates/android/` 与本机 `android/` 双同步约束**：`MainActivity.kt`、`NativeHaptics.kt` 与 `AndroidManifest.xml`（含 `VIBRATE` 权限与 `enableOnBackInvokedCallback="true"`）均以 `native_templates/android/` 为源码真源，任何修改必须同步到已生成的本地 `android/` 目录并保持逐字节一致。
-- 后续扩展课表交互必须守住以下红线：全仓零 `BackdropFilter`、`WeekView` 零 `LayoutBuilder` 与零整页缩放/`Opacity`、整页缩放必须经 `SnapshotWidget`、所有空间动画走真实 `SpringSimulation` 且静止零活动 `Ticker`、`AppBar` 保持 `automaticallyImplyLeading: false` 并用 `ModalRoute.registerPopEntry` 管理返回键。
+- 后续扩展课表交互必须守住以下红线：**课表网格（`WeekView`）与课程卡片零实时 `BackdropFilter`、零 `LayoutBuilder` 与零整页缩放/`Opacity`**；静态背景景深（`StaticBlurBackdrop`）保持零 `BackdropFilter`；仅课表主页 5 类悬浮控件与浮层允许经统一 `LiquidGlassSurface` 使用受控实时 `BackdropFilter` / Impeller `ui.ImageFilter.shader`（同层互不重叠多胶囊共享 `BackdropGroup`），并强制保留无障碍高对比/减弱透明度零 `BackdropFilter` 降级与非 Impeller 自动降级；整页缩放必须经 `SnapshotWidget`；所有空间动画走真实 `SpringSimulation` 且静止零活动 `Ticker`；`AppBar` 保持 `automaticallyImplyLeading: false` 并用 `ModalRoute.registerPopEntry` 管理返回键。
