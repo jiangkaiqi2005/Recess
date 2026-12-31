@@ -44,6 +44,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  shaders:
+    - shaders/liquid_glass.frag
 
 # App icon generator (run after `flutter pub get`):
 #   dart run flutter_launcher_icons

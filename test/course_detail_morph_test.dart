@@ -296,7 +296,20 @@ void main() {
       final settledRect =
           tester.getRect(find.byKey(const Key('course-detail-card')));
       expect(settledRect.width, closeTo(320.0, 0.5));
-      expect(find.byType(BackdropFilter), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(StaticBlurBackdrop),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('course-detail-card')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
       expect(find.byKey(const Key('static-blur-backdrop-image')), findsOneWidget);
       final scrim = tester.widget<ColoredBox>(
         find.byKey(const Key('static-blur-backdrop-scrim')),
