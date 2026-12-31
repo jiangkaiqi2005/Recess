@@ -1,12 +1,30 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:recess/core/haptics/app_haptics.dart';
+import 'package:recess/core/models/course.dart';
+import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/motion/app_motion.dart';
+import 'package:recess/core/motion/page_morph.dart';
+import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/widgets/glass_pill_menu.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
+import 'package:recess/data/app_database.dart' as db;
+import 'package:recess/data/providers/database_providers.dart';
+import 'package:recess/data/repositories/semester_repository.dart';
+import 'package:recess/features/schedule/application/schedule_providers.dart';
+import 'package:recess/features/schedule/presentation/schedule_screen.dart';
+import 'package:recess/features/schedule/presentation/week_view.dart';
+import 'package:recess/features/semester/application/semester_providers.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -417,7 +435,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('遮罩压暗为浅色 17%、深色 40%，有宿主时使用静态模糊 RawImage 且零 BackdropFilter',
+  testWidgets(
+      '遮罩压暗为浅色 17%、深色 40%，StaticBlurBackdrop 使用静态模糊 RawImage 且自身零 BackdropFilter，胶囊使用统一液态玻璃',
       (tester) async {
     for (final brightness in Brightness.values) {
       await tester.binding.setSurfaceSize(const Size(360, 800));
@@ -425,7 +444,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
-          theme: ThemeData(brightness: brightness),
+          theme: brightness == Brightness.dark ? AppTheme.dark : AppTheme.light,
           home: StaticBlurBackdropHost(
             child: Scaffold(
               body: Center(
@@ -457,7 +476,14 @@ void main() {
       await tester.tap(find.text('触发'));
       await tester.pumpAndSettle();
 
-      expect(find.byType(BackdropFilter), findsNothing);
+      // StaticBlurBackdrop 自身严格零 BackdropFilter，继续走预模糊静态 RawImage + 压暗。
+      expect(
+        find.descendant(
+          of: find.byType(StaticBlurBackdrop),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
       expect(find.byKey(const Key('static-blur-backdrop-image')), findsOneWidget);
       final scrimBox = tester.widget<ColoredBox>(
         find.byKey(const Key('static-blur-backdrop-scrim')),
@@ -466,6 +492,25 @@ void main() {
           ? kBackdropScrimAlphaDark
           : kBackdropScrimAlphaLight;
       expect(scrimBox.color.a, closeTo(expectedAlpha, 0.01));
+
+      // 菜单胶囊挂载统一 LiquidGlassSurface(capsule, grouped: true) 并置于 BackdropGroup 内。
+      final pillFinder = find.byKey(const ValueKey('glass-pill-item-0'));
+      final glassFinder = find.descendant(
+        of: pillFinder,
+        matching: find.byType(LiquidGlassSurface),
+      );
+      expect(glassFinder, findsOneWidget);
+      final glass = tester.widget<LiquidGlassSurface>(glassFinder);
+      expect(glass.variant, LiquidGlassVariant.capsule);
+      expect(glass.grouped, isTrue);
+      expect(glass.backdropEnabled, isTrue);
+      expect(
+        find.ancestor(
+          of: pillFinder,
+          matching: find.byType(BackdropGroup),
+        ),
+        findsOneWidget,
+      );
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
@@ -769,4 +814,968 @@ void main() {
     expect(find.text('短项'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      '同屏多颗菜单胶囊经 BackdropGroup 共享单一 BackdropKey，并覆盖 liquidShader / frostedFallback / accessibilitySolid 三档与浅深主题',
+      (tester) async {
+    Future<void> pumpThemedMenu({
+      required ThemeData theme,
+      LiquidGlassCapability? capability,
+      bool highContrast = false,
+    }) async {
+      tester.view.devicePixelRatio = 2.0;
+      tester.view.physicalSize = const Size(720, 1600);
+      addTearDown(tester.view.reset);
+
+      Widget app = MaterialApp(
+        key: UniqueKey(),
+        theme: theme,
+        home: GlassPillMenuHost(
+          child: StaticBlurBackdropHost(
+            child: Scaffold(
+              appBar: AppBar(
+                automaticallyImplyLeading: false,
+                title: GlassPillMenuTrigger<String>(
+                  key: const Key('glass-mode-trigger'),
+                  onSelected: (_) {},
+                  itemBuilder: (_) => const [
+                    GlassPillMenuItem(
+                      value: 'add',
+                      icon: Icons.edit_outlined,
+                      label: '手动添加',
+                      iconBadgeColor: Color(0xFF3568D4),
+                    ),
+                    GlassPillMenuItem(
+                      value: 'import',
+                      icon: Icons.file_upload_outlined,
+                      label: '文件导入',
+                      iconBadgeColor: Color(0xFFD97706),
+                    ),
+                    GlassPillMenuItem(
+                      value: 'delete',
+                      icon: Icons.delete_outline,
+                      label: '删除课程',
+                      destructive: true,
+                    ),
+                  ],
+                  builder: (_, __) => const Text('菜单触发'),
+                ),
+              ),
+              body: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      if (highContrast) {
+        app = MediaQuery(
+          data: const MediaQueryData(highContrast: true),
+          child: app,
+        );
+      }
+      if (capability != null) {
+        app = LiquidGlassCapabilityScope(
+          capability: capability,
+          child: app,
+        );
+      }
+      await tester.pumpWidget(app);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('glass-mode-trigger')));
+      await tester.pumpAndSettle();
+    }
+
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      // 1. frostedFallback：3 颗胶囊全部挂载 LiquidGlassSurface(capsule, grouped: true) 且共享同一 BackdropKey。
+      await pumpThemedMenu(
+        theme: theme,
+        capability: const LiquidGlassCapability(
+          supportsShaderFilter: false,
+          shaderReady: false,
+        ),
+      );
+
+      final overlay = find.byKey(const Key('glass-pill-menu-overlay'));
+      final groupFinder = find.descendant(
+        of: overlay,
+        matching: find.byType(BackdropGroup),
+      );
+      expect(groupFinder, findsOneWidget);
+      final groupKey = tester.widget<BackdropGroup>(groupFinder).backdropKey;
+
+      final surfaces = tester
+          .widgetList<LiquidGlassSurface>(
+            find.descendant(
+              of: overlay,
+              matching: find.byType(LiquidGlassSurface),
+            ),
+          )
+          .toList();
+      expect(surfaces, hasLength(3));
+      for (final surface in surfaces) {
+        expect(surface.variant, LiquidGlassVariant.capsule);
+        expect(surface.grouped, isTrue);
+        expect(surface.backdropEnabled, isTrue);
+      }
+
+      final renderFilters = tester
+          .renderObjectList<RenderBackdropFilter>(
+            find.descendant(
+              of: overlay,
+              matching: find.byType(BackdropFilter),
+            ),
+          )
+          .toList();
+      expect(renderFilters, hasLength(3));
+      for (final rf in renderFilters) {
+        expect(rf.backdropKey, same(groupKey));
+      }
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      // 2. liquidShader：每颗胶囊走着色器路径上报真实物理矩形，且层树中 BackdropFilterLayer 共享同一 BackdropKey。
+      final shaderFrames = <LiquidGlassShaderFrame>[];
+      await pumpThemedMenu(
+        theme: theme,
+        capability: LiquidGlassCapability(
+          supportsShaderFilter: true,
+          shaderReady: true,
+          shaderFilterBuilder: (frame) {
+            shaderFrames.add(frame);
+            return ui.ImageFilter.blur(
+              sigmaX: frame.physicalBlurPx,
+              sigmaY: frame.physicalBlurPx,
+            );
+          },
+        ),
+      );
+      final shaderGroupKey = tester
+          .widget<BackdropGroup>(
+            find.descendant(
+              of: find.byKey(const Key('glass-pill-menu-overlay')),
+              matching: find.byType(BackdropGroup),
+            ),
+          )
+          .backdropKey;
+      expect(shaderFrames.length, greaterThanOrEqualTo(3));
+      for (var i = 0; i < 3; i++) {
+        final logicalRect =
+            tester.getRect(find.byKey(ValueKey('glass-pill-item-$i')));
+        final expectedPhys = Rect.fromLTWH(
+          logicalRect.left * 2.0,
+          logicalRect.top * 2.0,
+          logicalRect.width * 2.0,
+          logicalRect.height * 2.0,
+        );
+        final matched = shaderFrames.lastWhere(
+          (f) =>
+              (f.globalPhysicalRect.center - expectedPhys.center).distance <
+              2.0,
+        );
+        expect(matched.variant, LiquidGlassVariant.capsule);
+        expect(matched.brightness, theme.brightness);
+        expect(
+          matched.globalPhysicalRect.width,
+          closeTo(expectedPhys.width, 1.0),
+        );
+        expect(
+          matched.globalPhysicalRect.height,
+          closeTo(kGlassPillHeight * 2.0, 1.0),
+        );
+        expect(
+          matched.physicalRadius,
+          closeTo((kGlassPillHeight / 2) * 2.0, 1.0),
+        );
+        expect(matched.physicalLensScale, greaterThan(0.0));
+      }
+
+      final backdropLayers = <BackdropFilterLayer>[];
+      void collectLayers(Layer? node) {
+        if (node == null) return;
+        if (node is BackdropFilterLayer) backdropLayers.add(node);
+        if (node is ContainerLayer) {
+          var child = node.firstChild;
+          while (child != null) {
+            collectLayers(child);
+            child = child.nextSibling;
+          }
+        }
+      }
+
+      collectLayers(tester.binding.renderViews.first.debugLayer);
+      expect(backdropLayers, hasLength(3));
+      for (final layer in backdropLayers) {
+        expect(layer.backdropKey, same(shaderGroupKey));
+      }
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      // 3. accessibilitySolid（reduceTransparency 与系统 highContrast 均零 BackdropFilter）。
+      await pumpThemedMenu(
+        theme: theme,
+        capability: const LiquidGlassCapability(
+          supportsShaderFilter: true,
+          shaderReady: true,
+          reduceTransparency: true,
+        ),
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('glass-pill-menu-overlay')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      await pumpThemedMenu(theme: theme, highContrast: true);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('glass-pill-menu-overlay')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('胶囊入场淡入与收起期间暂停实时 backdrop 采样避开局部透明层隔离，停稳后开启且静止零 Ticker',
+      (tester) async {
+    await pumpHarness(tester, onSelected: (_) {});
+
+    await tester.tap(find.byKey(const Key('test-trigger')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+
+    // 入场早期 opacity < 1 且仍在飞行：backdropEnabled 为 false，避免落入局部 Opacity saveLayer。
+    final enteringSurface = tester.widget<LiquidGlassSurface>(
+      find.descendant(
+        of: find.byKey(const ValueKey('glass-pill-item-0')),
+        matching: find.byType(LiquidGlassSurface),
+      ),
+    );
+    expect(enteringSurface.backdropEnabled, isFalse);
+
+    // 展开停稳后：Opacity 为 1.0 且全部胶囊启用 backdropEnabled，静止零活动 Ticker。
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      final pill = find.byKey(ValueKey('glass-pill-item-$i'));
+      final settledOpacity = tester.widget<Opacity>(
+        find.ancestor(of: pill, matching: find.byType(Opacity)).first,
+      );
+      final settledSurface = tester.widget<LiquidGlassSurface>(
+        find.descendant(of: pill, matching: find.byType(LiquidGlassSurface)),
+      );
+      expect(settledOpacity.opacity, 1.0);
+      expect(settledSurface.backdropEnabled, isTrue);
+    }
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    // 触发关闭后首帧：立即停用实时 backdrop 采样，避免退场重叠与透明层隔离。
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    final closingSurface = tester.widget<LiquidGlassSurface>(
+      find.descendant(
+        of: find.byKey(const ValueKey('glass-pill-item-0')),
+        matching: find.byType(LiquidGlassSurface),
+      ),
+    );
+    expect(closingSurface.backdropEnabled, isFalse);
+
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('扫选悬停提供液态高光强调与 1.04 缩放反馈，危险项保持错误语义色，转场锚点底色与光学令牌一致',
+      (tester) async {
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            appBar: AppBar(
+              title: GlassPillMenuTrigger<String>(
+                key: const Key('hover-trigger'),
+                onSelected: (_) {},
+                itemBuilder: (_) => const [
+                  GlassPillMenuItem(
+                    value: 'add',
+                    icon: Icons.edit_outlined,
+                    label: '手动添加',
+                    iconBadgeColor: Color(0xFF3568D4),
+                  ),
+                  GlassPillMenuItem(
+                    value: 'delete',
+                    icon: Icons.delete_outline,
+                    label: '删除课程',
+                    destructive: true,
+                  ),
+                ],
+                builder: (_, __) => const Text('触发'),
+              ),
+            ),
+            body: const SizedBox.expand(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final triggerCenter =
+          tester.getCenter(find.byKey(const Key('hover-trigger')));
+      final gesture = await tester.startGesture(triggerCenter);
+      await tester.pump(
+        AppMotion.longPressDuration + const Duration(milliseconds: 20),
+      );
+      await tester.pumpAndSettle();
+
+      final pill0 = find.byKey(const ValueKey('glass-pill-item-0'));
+      final pill1 = find.byKey(const ValueKey('glass-pill-item-1'));
+      final restWidth0 = tester.getRect(pill0).width;
+
+      // 悬停普通项：tintOverlay 生效且胶囊放大约 1.04 倍，BackdropGroup 的 BackdropKey 保持稳定。
+      final groupBeforeHover = tester
+          .widget<BackdropGroup>(find.byType(BackdropGroup))
+          .backdropKey;
+      await gesture.moveTo(tester.getCenter(find.text('手动添加')));
+      await tester.pumpAndSettle();
+
+      final hoveredSurface0 = tester.widget<LiquidGlassSurface>(
+        find.descendant(of: pill0, matching: find.byType(LiquidGlassSurface)),
+      );
+      expect(hoveredSurface0.tintOverlay, isNotNull);
+      expect(hoveredSurface0.tintOverlay!.a, greaterThan(0.1));
+      expect(tester.getRect(pill0).width, closeTo(restWidth0 * 1.04, 2.0));
+      expect(
+        tester.widget<BackdropGroup>(find.byType(BackdropGroup)).backdropKey,
+        same(groupBeforeHover),
+      );
+
+      // 扫选至危险项「删除课程」：应用错误语义 tintOverlay 且文字图标保持 scheme.error。
+      await gesture.moveTo(tester.getCenter(find.text('删除课程')));
+      await tester.pumpAndSettle();
+
+      final scheme = theme.colorScheme;
+      final hoveredSurface1 = tester.widget<LiquidGlassSurface>(
+        find.descendant(of: pill1, matching: find.byType(LiquidGlassSurface)),
+      );
+      expect(hoveredSurface1.tintOverlay, isNotNull);
+      expect(hoveredSurface1.tintOverlay!.r, closeTo(scheme.error.r, 0.02));
+      expect(hoveredSurface1.tintOverlay!.g, closeTo(scheme.error.g, 0.02));
+      expect(hoveredSurface1.tintOverlay!.b, closeTo(scheme.error.b, 0.02));
+      final deleteText = tester.widget<Text>(find.text('删除课程'));
+      expect(deleteText.style?.color, scheme.error);
+
+      // 移出松手保持展开后按返回关闭。
+      await gesture.moveTo(const Offset(320, 700));
+      await tester.pump(const Duration(milliseconds: 60));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      // 转场锚点底色与 LiquidGlassTokens.morphAnchorColor 一致。
+      final expectedAnchorColor = resolveLiquidGlassTokens(
+        variant: LiquidGlassVariant.capsule,
+        brightness: theme.brightness,
+        mode: LiquidGlassRenderMode.frostedFallback,
+      ).morphAnchorColor;
+      expect(glassPillSurfaceColor(theme.brightness), expectedAnchorColor);
+      final anchor = buildGlassPillMorphAnchor(
+        pillRect: const Rect.fromLTWH(16, 120, 148, 52),
+        item: const GlassPillMenuItem(
+          value: 'add',
+          icon: Icons.edit_outlined,
+          label: '手动添加',
+          iconBadgeColor: Color(0xFF3568D4),
+        ),
+        brightness: theme.brightness,
+      );
+      expect(anchor.backgroundColor, expectedAnchorColor);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  group('ScheduleScreen 标题菜单与课程卡片长按液态玻璃胶囊菜单集成测试', () {
+    late db.AppDatabase database;
+    final today = DateTime(2026, 9, 23);
+    // 让今天落在第 3 周（周三）。
+    final semesterStart =
+        today.subtract(Duration(days: today.weekday - 1 + 7 * 2));
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+      PageMorphCoordinator.resetForTest();
+      database = db.AppDatabase(NativeDatabase.memory());
+    });
+
+    tearDown(() async {
+      PageMorphCoordinator.resetForTest();
+      await database.close();
+    });
+
+    Future<List<Route<dynamic>>> pumpScheduleMenuHost(
+      WidgetTester tester, {
+      required ThemeData theme,
+      LiquidGlassCapability? capability,
+      bool highContrast = false,
+      bool withRouter = false,
+    }) async {
+      AppHaptics.clock = tester.binding.clock.now;
+      tester.view.devicePixelRatio = 2.0;
+      tester.view.physicalSize = const Size(720, 1600);
+      addTearDown(tester.view.reset);
+
+      final repo = SemesterRepository(database);
+      await tester.runAsync(() async {
+        await repo.upsert(Semester(
+          id: 'sem-pill',
+          name: '胶囊菜单测试学期',
+          startDate: semesterStart,
+          totalWeeks: 18,
+        ));
+        await repo.setActive('sem-pill');
+      });
+
+      const courses = [
+        Course(
+          id: 'c1',
+          semesterId: 'sem-pill',
+          name: '信号与系统',
+          teacher: '陈老师',
+          location: 'A201',
+          dayOfWeek: 3,
+          startSection: 3,
+          endSection: 4,
+          weeks: [3, 4],
+        ),
+      ];
+
+      final pushed = <Route<dynamic>>[];
+      Widget app;
+      if (withRouter) {
+        final router = GoRouter(
+          initialLocation: '/',
+          observers: [_RecordingObserver(pushed)],
+          routes: [
+            GoRoute(
+              path: '/',
+              pageBuilder: (_, state) => MaterialPage<void>(
+                key: state.pageKey,
+                child: ScheduleScreen(now: () => today),
+              ),
+            ),
+            for (final path in ['/course/edit', '/import'])
+              GoRoute(
+                path: path,
+                pageBuilder: (_, state) => PageMorphCoordinator.buildPage(
+                  state: state,
+                  child: Scaffold(body: Text('目标页:$path')),
+                ),
+              ),
+          ],
+        );
+        addTearDown(router.dispose);
+        app = MaterialApp.router(
+          key: UniqueKey(),
+          theme: theme,
+          routerConfig: router,
+        );
+      } else {
+        app = MaterialApp(
+          key: UniqueKey(),
+          theme: theme,
+          home: ScheduleScreen(now: () => today),
+        );
+      }
+
+      if (highContrast) {
+        app = MediaQuery(
+          data: const MediaQueryData(highContrast: true),
+          child: app,
+        );
+      }
+      if (capability != null) {
+        app = LiquidGlassCapabilityScope(
+          capability: capability,
+          child: app,
+        );
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDatabaseProvider.overrideWithValue(database),
+            selectedWeekProvider.overrideWith(
+              (ref) => SelectedWeekNotifier(ref, now: () => today),
+            ),
+            scheduleCoursesProvider.overrideWith((_) => Stream.value(courses)),
+            scheduleFullWeekCoursesProvider.overrideWith(
+              (_) => Stream.value(const []),
+            ),
+          ],
+          child: app,
+        ),
+      );
+      await tester.pumpAndSettle();
+      return pushed;
+    }
+
+    int stackChildPaintOrder(
+      WidgetTester tester, {
+      required Finder stackFinder,
+      required Finder targetFinder,
+    }) {
+      final stackRo = tester.renderObject(stackFinder);
+      final children = <RenderObject>[];
+      stackRo.visitChildren(children.add);
+      RenderObject? node = tester.renderObject(targetFinder);
+      while (node != null && !identical(node.parent, stackRo)) {
+        node = node.parent;
+      }
+      expect(node, isNotNull, reason: '目标节点必须位于指定 Stack 下');
+      return children.indexOf(node!);
+    }
+
+    void verifyDockRecededBeneathStaticBlur(WidgetTester tester) {
+      final hostStack = find
+          .descendant(
+            of: find.byType(GlassPillMenuHost),
+            matching: find.byType(Stack),
+          )
+          .first;
+      final dockOrder = stackChildPaintOrder(
+        tester,
+        stackFinder: hostStack,
+        targetFinder: find.byKey(const Key('schedule-bottom-bar')),
+      );
+      final menuOrder = stackChildPaintOrder(
+        tester,
+        stackFinder: hostStack,
+        targetFinder: find.byKey(const Key('glass-pill-menu-overlay')),
+      );
+      expect(
+        menuOrder,
+        greaterThan(dockOrder),
+        reason: '胶囊菜单与静态模糊层必须绘制在包含悬浮底栏的 StaticBlurBackdropHost 之上',
+      );
+
+      final blurImage = find.byKey(const Key('static-blur-backdrop-image'));
+      final scrim = find.byKey(const Key('static-blur-backdrop-scrim'));
+      expect(blurImage, findsOneWidget);
+      expect(scrim, findsOneWidget);
+
+      final blurRect = tester.getRect(blurImage);
+      final dockRect = tester.getRect(
+        find.byKey(const Key('schedule-dock-capsule')),
+      );
+      expect(
+        blurRect.left <= dockRect.left + 0.5 &&
+            blurRect.top <= dockRect.top + 0.5 &&
+            blurRect.right >= dockRect.right - 0.5 &&
+            blurRect.bottom >= dockRect.bottom - 0.5,
+        isTrue,
+        reason: '静态模糊快照必须完整覆盖悬浮底栏胶囊',
+      );
+    }
+
+    testWidgets(
+        '标题菜单在浅深主题与三档渲染下均接入共享 BackdropGroup 液态玻璃，底栏退入静态模糊下、标题清晰零位移且静止零 Ticker',
+        (tester) async {
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        for (final mode in LiquidGlassRenderMode.values) {
+          final shaderFrames = <LiquidGlassShaderFrame>[];
+          final capability = switch (mode) {
+            LiquidGlassRenderMode.liquidShader => LiquidGlassCapability(
+                supportsShaderFilter: true,
+                shaderReady: true,
+                shaderFilterBuilder: (frame) {
+                  shaderFrames.add(frame);
+                  return ui.ImageFilter.blur(
+                    sigmaX: frame.physicalBlurPx,
+                    sigmaY: frame.physicalBlurPx,
+                  );
+                },
+              ),
+            LiquidGlassRenderMode.frostedFallback =>
+              const LiquidGlassCapability(
+                supportsShaderFilter: false,
+                shaderReady: false,
+              ),
+            LiquidGlassRenderMode.accessibilitySolid =>
+              const LiquidGlassCapability(
+                supportsShaderFilter: true,
+                shaderReady: true,
+                reduceTransparency: true,
+              ),
+          };
+
+          await pumpScheduleMenuHost(
+            tester,
+            theme: theme,
+            capability: capability,
+          );
+
+          final titleBefore =
+              tester.getTopLeft(find.byKey(const Key('schedule-week-menu')));
+          await tester.tap(find.byKey(const Key('schedule-week-menu')));
+          await tester.pumpAndSettle();
+
+          // 标题零位移且不出现返回箭头。
+          expect(
+            tester.getTopLeft(find.byKey(const Key('schedule-week-menu'))),
+            titleBefore,
+          );
+          expect(find.byType(BackButton), findsNothing);
+          expect(find.text('第 3 周'), findsOneWidget);
+
+          // 悬浮底栏退入静态模糊与压暗层下方，且菜单浮层内：静态模糊 < 胶囊列表 < 清晰标题副本。
+          verifyDockRecededBeneathStaticBlur(tester);
+          final overlayStack = find
+              .descendant(
+                of: find.byKey(const Key('glass-pill-menu-overlay')),
+                matching: find.byType(Stack),
+              )
+              .first;
+          final blurIdx = stackChildPaintOrder(
+            tester,
+            stackFinder: overlayStack,
+            targetFinder: find.byType(StaticBlurBackdrop),
+          );
+          final pillsIdx = stackChildPaintOrder(
+            tester,
+            stackFinder: overlayStack,
+            targetFinder: find.byKey(const ValueKey('glass-pill-item-0')),
+          );
+          final titleCloneIdx = stackChildPaintOrder(
+            tester,
+            stackFinder: overlayStack,
+            targetFinder: find.text('第 3 周'),
+          );
+          expect(pillsIdx, greaterThan(blurIdx));
+          expect(titleCloneIdx, greaterThan(pillsIdx));
+
+          // 5 颗标题菜单胶囊全部挂载统一 LiquidGlassSurface(capsule, grouped: true) 且共享同一 BackdropKey。
+          final overlay = find.byKey(const Key('glass-pill-menu-overlay'));
+          final groupKey = tester
+              .widget<BackdropGroup>(
+                find.descendant(
+                  of: overlay,
+                  matching: find.byType(BackdropGroup),
+                ),
+              )
+              .backdropKey;
+          final pillSurfaces = tester
+              .widgetList<LiquidGlassSurface>(
+                find.descendant(
+                  of: overlay,
+                  matching: find.byType(LiquidGlassSurface),
+                ),
+              )
+              .toList();
+          expect(pillSurfaces, hasLength(5));
+          for (final surface in pillSurfaces) {
+            expect(surface.variant, LiquidGlassVariant.capsule);
+            expect(surface.grouped, isTrue);
+            expect(surface.backdropEnabled, isTrue);
+          }
+
+          if (mode == LiquidGlassRenderMode.accessibilitySolid) {
+            expect(
+              find.descendant(
+                of: overlay,
+                matching: find.byType(BackdropFilter),
+              ),
+              findsNothing,
+            );
+          } else if (mode == LiquidGlassRenderMode.frostedFallback) {
+            final filters = tester
+                .renderObjectList<RenderBackdropFilter>(
+                  find.descendant(
+                    of: overlay,
+                    matching: find.byType(BackdropFilter),
+                  ),
+                )
+                .toList();
+            expect(filters, hasLength(5));
+            for (final f in filters) {
+              expect(f.backdropKey, same(groupKey));
+            }
+          } else {
+            expect(shaderFrames, isNotEmpty);
+          }
+
+          // WeekView 内始终保持零 BackdropFilter、零 LayoutBuilder。
+          expect(
+            find.descendant(
+              of: find.byType(WeekView),
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: find.byType(WeekView),
+              matching: find.byType(LayoutBuilder),
+            ),
+            findsNothing,
+          );
+          expect(tester.binding.hasScheduledFrame, isFalse);
+
+          // 点击位于模糊层下方的底栏「今日」区域：仅收起菜单而不切入单日态。
+          await tester.tapAt(
+            tester.getCenter(find.byKey(const Key('schedule-dock-today'))),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('glass-pill-menu-overlay')), findsNothing);
+          expect(find.byKey(const Key('schedule-day-title-text')), findsNothing);
+          expect(
+            tester.getTopLeft(find.byKey(const Key('schedule-week-menu'))),
+            titleBefore,
+          );
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    });
+
+    testWidgets(
+        '课程卡片长按菜单在浅深主题与三档渲染下均接入共享 BackdropGroup 液态玻璃：底栏退入静态模糊下、浮起卡片 1.03x 置顶清晰、扫选与返回关闭正常',
+        (tester) async {
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        for (final mode in LiquidGlassRenderMode.values) {
+          final shaderFrames = <LiquidGlassShaderFrame>[];
+          final capability = switch (mode) {
+            LiquidGlassRenderMode.liquidShader => LiquidGlassCapability(
+                supportsShaderFilter: true,
+                shaderReady: true,
+                shaderFilterBuilder: (frame) {
+                  shaderFrames.add(frame);
+                  return ui.ImageFilter.blur(
+                    sigmaX: frame.physicalBlurPx,
+                    sigmaY: frame.physicalBlurPx,
+                  );
+                },
+              ),
+            LiquidGlassRenderMode.frostedFallback =>
+              const LiquidGlassCapability(
+                supportsShaderFilter: false,
+                shaderReady: false,
+              ),
+            LiquidGlassRenderMode.accessibilitySolid =>
+              const LiquidGlassCapability(
+                supportsShaderFilter: true,
+                shaderReady: true,
+                reduceTransparency: true,
+              ),
+          };
+
+          await pumpScheduleMenuHost(
+            tester,
+            theme: theme,
+            capability: capability,
+          );
+
+          final titleBefore =
+              tester.getTopLeft(find.byKey(const Key('schedule-week-menu')));
+          final cardFinder = find.byType(CourseCard).first;
+          final cardCenter = tester.getCenter(cardFinder);
+          final cardWidthBefore = tester.getRect(cardFinder).width;
+
+          final gesture = await tester.startGesture(cardCenter);
+          await tester.pump(
+            AppMotion.longPressDuration + const Duration(milliseconds: 20),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('编辑课程'), findsOneWidget);
+          expect(find.text('复制课程'), findsOneWidget);
+          expect(find.text('删除课程'), findsOneWidget);
+          expect(
+            tester.getTopLeft(find.byKey(const Key('schedule-week-menu'))),
+            titleBefore,
+          );
+
+          // 悬浮底栏退入静态模糊下，浮起 1.03× 课程卡片绘制在静态模糊与压暗遮罩之上。
+          verifyDockRecededBeneathStaticBlur(tester);
+          final overlay = find.byKey(const Key('glass-pill-menu-overlay'));
+          final overlayStack = find
+              .descendant(of: overlay, matching: find.byType(Stack))
+              .first;
+          final blurIdx = stackChildPaintOrder(
+            tester,
+            stackFinder: overlayStack,
+            targetFinder: find.byType(StaticBlurBackdrop),
+          );
+          final liftedCard = find.descendant(
+            of: overlay,
+            matching: find.byType(CourseCard),
+          );
+          expect(liftedCard, findsOneWidget);
+          final liftedCardIdx = stackChildPaintOrder(
+            tester,
+            stackFinder: overlayStack,
+            targetFinder: liftedCard,
+          );
+          expect(liftedCardIdx, greaterThan(blurIdx));
+          expect(
+            tester.getRect(liftedCard).width,
+            closeTo(cardWidthBefore * 1.03, 1.5),
+          );
+
+          // 3 颗卡片快捷胶囊全部使用统一液态玻璃并共享同一 BackdropKey。
+          final groupKey = tester
+              .widget<BackdropGroup>(
+                find.descendant(
+                  of: overlay,
+                  matching: find.byType(BackdropGroup),
+                ),
+              )
+              .backdropKey;
+          final pillSurfaces = tester
+              .widgetList<LiquidGlassSurface>(
+                find.descendant(
+                  of: overlay,
+                  matching: find.byType(LiquidGlassSurface),
+                ),
+              )
+              .toList();
+          expect(pillSurfaces, hasLength(3));
+          for (final s in pillSurfaces) {
+            expect(s.variant, LiquidGlassVariant.capsule);
+            expect(s.grouped, isTrue);
+            expect(s.backdropEnabled, isTrue);
+          }
+          if (mode == LiquidGlassRenderMode.accessibilitySolid) {
+            expect(
+              find.descendant(
+                of: overlay,
+                matching: find.byType(BackdropFilter),
+              ),
+              findsNothing,
+            );
+          } else if (mode == LiquidGlassRenderMode.frostedFallback) {
+            final filters = tester
+                .renderObjectList<RenderBackdropFilter>(
+                  find.descendant(
+                    of: overlay,
+                    matching: find.byType(BackdropFilter),
+                  ),
+                )
+                .toList();
+            expect(filters, hasLength(3));
+            for (final f in filters) {
+              expect(f.backdropKey, same(groupKey));
+            }
+          } else {
+            expect(shaderFrames, isNotEmpty);
+          }
+
+          // 不松手扫选至「删除课程」：错误语义高亮且卡片菜单仍保持展开，移出松手后按返回键关闭。
+          await gesture.moveTo(tester.getCenter(find.text('删除课程')));
+          await tester.pumpAndSettle();
+          final deletePill = find.byKey(const ValueKey('glass-pill-item-2'));
+          final deleteSurface = tester.widget<LiquidGlassSurface>(
+            find.descendant(
+              of: deletePill,
+              matching: find.byType(LiquidGlassSurface),
+            ),
+          );
+          expect(deleteSurface.tintOverlay, isNotNull);
+          expect(
+            deleteSurface.tintOverlay!.r,
+            closeTo(theme.colorScheme.error.r, 0.02),
+          );
+
+          await gesture.moveTo(const Offset(340, 760));
+          await tester.pump(const Duration(milliseconds: 60));
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(find.text('编辑课程'), findsOneWidget);
+
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(find.text('编辑课程'), findsNothing);
+          expect(
+            tester.getTopLeft(find.byKey(const Key('schedule-week-menu'))),
+            titleBefore,
+          );
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          expect(tester.takeException(), isNull);
+        }
+      }
+    });
+
+    testWidgets(
+        '标题菜单「手动添加 / 文件导入」与卡片长按「编辑课程」页面生长转场起点锚点底色与 LiquidGlassTokens 对齐',
+        (tester) async {
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        final pushed = await pumpScheduleMenuHost(
+          tester,
+          theme: theme,
+          withRouter: true,
+        );
+        final expectedBg = resolveLiquidGlassTokens(
+          variant: LiquidGlassVariant.capsule,
+          brightness: theme.brightness,
+          mode: LiquidGlassRenderMode.frostedFallback,
+        ).morphAnchorColor;
+
+        // 1. 标题菜单 -> 手动添加
+        await tester.tap(find.byKey(const Key('schedule-week-menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('手动添加'));
+        await tester.pumpAndSettle();
+        expect(pushed.last, isA<MorphPageRoute<void>>());
+        expect(
+          (pushed.last as MorphPageRoute<void>).spec.origin.backgroundColor,
+          expectedBg,
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        // 2. 标题菜单 -> 文件导入
+        await tester.tap(find.byKey(const Key('schedule-week-menu')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('文件导入'));
+        await tester.pumpAndSettle();
+        expect(pushed.last, isA<MorphPageRoute<void>>());
+        expect(
+          (pushed.last as MorphPageRoute<void>).spec.origin.backgroundColor,
+          expectedBg,
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        // 3. 长按课程卡片 -> 编辑课程
+        await tester.longPress(find.byType(CourseCard).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('编辑课程'));
+        await tester.pumpAndSettle();
+        expect(pushed.last, isA<MorphPageRoute<void>>());
+        expect(
+          (pushed.last as MorphPageRoute<void>).spec.origin.backgroundColor,
+          expectedBg,
+        );
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(tester.takeException(), isNull);
+      }
+    });
+  });
+}
+
+class _RecordingObserver extends NavigatorObserver {
+  final List<Route<dynamic>> pushed;
+  _RecordingObserver(this.pushed);
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushed.add(route);
+  }
 }
