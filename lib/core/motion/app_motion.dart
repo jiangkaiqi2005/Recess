@@ -140,8 +140,9 @@ class AppMotion {
 /// 连续步进，改变目标时无缝继承当前位置与实时速度；收敛后立即停掉 `Ticker`，
 /// 保证静止时零活动 `Ticker`。
 class SpringTracker extends ChangeNotifier {
-  final SpringDescription spring;
-  final Tolerance tolerance;
+  final TickerProvider _vsync;
+  SpringDescription spring;
+  Tolerance tolerance;
   late final Ticker _ticker;
 
   double _value;
@@ -156,9 +157,10 @@ class SpringTracker extends ChangeNotifier {
     required this.spring,
     double initialValue = 0.0,
     this.tolerance = AppMotion.normalizedTolerance,
-  })  : _value = initialValue,
+  })  : _vsync = vsync,
+        _value = initialValue,
         _target = initialValue {
-    _ticker = vsync.createTicker(_handleTick);
+    _ticker = _vsync.createTicker(_handleTick);
   }
 
   double get value => _value;
@@ -166,12 +168,12 @@ class SpringTracker extends ChangeNotifier {
   double get target => _target;
   bool get isAnimating => _ticker.isActive;
 
-  /// 立刻落到 [value] 并停止 `Ticker`（静止零活动 `Ticker`）。
-  void jumpTo(double value, {double velocity = 0.0}) {
+  /// 立刻落到 [value] 并停止 `Ticker`（静止零活动 `Ticker`，速度清零）。
+  void jumpTo(double value) {
     _stopTicker();
     _value = value;
     _target = value;
-    _velocity = velocity;
+    _velocity = 0.0;
     notifyListeners();
   }
 
@@ -296,7 +298,14 @@ class _SpringValueBuilderState extends State<SpringValueBuilder>
   @override
   void didUpdateWidget(covariant SpringValueBuilder oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.target != oldWidget.target) {
+    final paramsChanged = widget.spring != oldWidget.spring ||
+        widget.tolerance != oldWidget.tolerance;
+    if (paramsChanged) {
+      _tracker.spring = widget.spring;
+      _tracker.tolerance = widget.tolerance;
+    }
+    if (widget.target != oldWidget.target ||
+        (paramsChanged && _tracker.isAnimating)) {
       _tracker.animateTo(
         widget.target,
         reduceMotion: AppMotion.reduceMotion(context),

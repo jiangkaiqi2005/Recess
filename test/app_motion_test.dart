@@ -363,5 +363,36 @@ void main() {
       expect(tracker.value, 12.0);
       expect(tracker.isAnimating, isFalse);
     });
+
+    testWidgets('SpringValueBuilder 动态切换 spring 参数时立即生效', (tester) async {
+      double latest = 0.0;
+      Widget buildApp(double target, SpringDescription spring) => MaterialApp(
+            home: SpringValueBuilder(
+              target: target,
+              spring: spring,
+              builder: (_, value, __) {
+                latest = value;
+                return const SizedBox.shrink();
+              },
+            ),
+          );
+
+      // 慢弹簧（settle 360 ms）起步。
+      await tester.pumpWidget(buildApp(0.0, AppMotion.settle));
+      await tester.pumpWidget(buildApp(10.0, AppMotion.settle));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 64));
+      final slowProgress = latest;
+
+      // 重置并用更快的 track（160 ms）切换后应明显更快推进。
+      await tester.pumpWidget(buildApp(0.0, AppMotion.settle));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(buildApp(10.0, AppMotion.track));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 64));
+      expect(latest, greaterThan(slowProgress));
+      await tester.pumpAndSettle();
+      expect(latest, closeTo(10.0, 0.001));
+    });
   });
 }

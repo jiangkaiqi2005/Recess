@@ -6,76 +6,67 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 /**
  * [NativeHapticsPlanner] 与 [NativeHapticsDispatcher] 的跨厂商 JVM 单测。
  *
- * 覆盖 vivo / iQOO（OriginOS）、小米（HyperOS）、OPPO / 一加（ColorOS）、华为 / 荣耀、
- * 三星（旗舰与低端 ERM）、魅族与无马达平板的路由与回退行为。
+ * 覆盖 vivo / iQOO（OriginOS）、小米（HyperOS）、OPPO / 一加（ColorOS / HIDL HAL）、
+ * 华为 / 荣耀、三星（旗舰 & 低端 ERM）、低端无预设效果机型、无马达平板、异常空服务 ROM
+ * 以及非英文系统区域（土耳其语 `tr-TR`）下的厂商识别与动作派发策略。
  */
 class NativeHapticsTest {
 
-    private class RecordingExecutor(
-        private val viewResult: Boolean = true,
-        private val primitiveResult: Boolean = true,
-        private val predefinedResult: Boolean = true,
-        private val pulseResult: Boolean = true,
-    ) : HapticExecutor {
-        val calls = mutableListOf<HapticAction>()
-
-        override fun performViewFeedback(constant: Int): Boolean {
-            calls += HapticAction.ViewFeedback(constant)
-            return viewResult
-        }
-
-        override fun vibratePrimitives(steps: List<PrimitiveStep>, usage: HapticUsage): Boolean {
-            calls += HapticAction.Primitives(steps, usage)
-            return primitiveResult
-        }
-
-        override fun vibratePredefined(effectId: Int, usage: HapticUsage): Boolean {
-            calls += HapticAction.Predefined(effectId, usage)
-            return predefinedResult
-        }
-
-        override fun vibratePulse(pulse: HapticPulse, usage: HapticUsage): Boolean {
-            calls += HapticAction.Pulse(pulse, usage)
-            return pulseResult
-        }
-    }
-
     @Test
-    fun `厂商识别覆盖主流品牌及子品牌`() {
-        assertEquals(HapticVendor.VIVO, HapticVendor.of("vivo"))
+    fun vendorDetectionCoversAllMajorOemsAndTurkishLocale() {
+        assertEquals(HapticVendor.VIVO, HapticVendor.of("vivo", "vivo"))
         assertEquals(HapticVendor.VIVO, HapticVendor.of("VIVO", "iQOO"))
-        assertEquals(HapticVendor.VIVO, HapticVendor.of("unknown", "iqoo"))
-        assertEquals(HapticVendor.XIAOMI, HapticVendor.of("Xiaomi"))
-        assertEquals(HapticVendor.XIAOMI, HapticVendor.of("unknown", "Redmi"))
-        assertEquals(HapticVendor.XIAOMI, HapticVendor.of("POCO"))
-        assertEquals(HapticVendor.OPPO, HapticVendor.of("OnePlus"))
-        assertEquals(HapticVendor.OPPO, HapticVendor.of("OPPO"))
-        assertEquals(HapticVendor.OPPO, HapticVendor.of("realme"))
-        assertEquals(HapticVendor.HUAWEI, HapticVendor.of("HUAWEI"))
-        assertEquals(HapticVendor.HONOR, HapticVendor.of("HONOR"))
-        assertEquals(HapticVendor.SAMSUNG, HapticVendor.of("samsung"))
-        assertEquals(HapticVendor.MEIZU, HapticVendor.of("Meizu"))
-        assertEquals(HapticVendor.OTHER, HapticVendor.of("Google"))
+        assertEquals(HapticVendor.VIVO, HapticVendor.of("unknown", "iQOO"))
+        assertEquals(HapticVendor.XIAOMI, HapticVendor.of("Xiaomi", "Redmi"))
+        assertEquals(HapticVendor.XIAOMI, HapticVendor.of("Xiaomi", "POCO"))
+        assertEquals(HapticVendor.OPPO, HapticVendor.of("OnePlus", "OnePlus"))
+        assertEquals(HapticVendor.OPPO, HapticVendor.of("realme", "realme"))
+        assertEquals(HapticVendor.HUAWEI, HapticVendor.of("HUAWEI", "HUAWEI"))
+        assertEquals(HapticVendor.HONOR, HapticVendor.of("HONOR", "HONOR"))
+        assertEquals(HapticVendor.SAMSUNG, HapticVendor.of("samsung", "samsung"))
+        assertEquals(HapticVendor.MEIZU, HapticVendor.of("Meizu", "meizu"))
+        assertEquals(HapticVendor.OTHER, HapticVendor.of("Google", "google"))
+        assertEquals(HapticVendor.OTHER, HapticVendor.of(null, null))
+
+        // 回归：土耳其语区域下 "VIVO"/"Xiaomi" 含字母 I，必须使用 Locale.ROOT 避免匹配失效。
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            assertEquals(HapticVendor.VIVO, HapticVendor.of("VIVO", "IQOO"))
+            assertEquals(HapticVendor.XIAOMI, HapticVendor.of("XIAOMI", "REDMI"))
+            assertEquals(HapticVendor.MEIZU, HapticVendor.of("MEIZU", null))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 
     @Test
-    fun `vivo 和 iQOO 线性马达跳过不可靠系统常量与原语预置，直走显式 MEDIA 短脉冲并在异常时回退安全常量`() {
-        val vivoCaps = HapticCapabilities(
-            sdkInt = 36,
+    fun semanticWireNameMappingIsCompleteAndSafe() {
+        assertEquals(HapticSemantic.TICK, HapticSemantic.fromWireName("tick"))
+        assertEquals(HapticSemantic.PRESS, HapticSemantic.fromWireName("press"))
+        assertEquals(HapticSemantic.OPEN, HapticSemantic.fromWireName("open"))
+        assertEquals(HapticSemantic.GRAB, HapticSemantic.fromWireName("grab"))
+        assertEquals(HapticSemantic.SUCCESS, HapticSemantic.fromWireName("success"))
+        assertEquals(HapticSemantic.ERROR, HapticSemantic.fromWireName("error"))
+        assertNull(HapticSemantic.fromWireName("unknown"))
+        assertNull(HapticSemantic.fromWireName(null))
+    }
+
+    @Test
+    fun vivoOriginOsBypassesSilentViewAndPrimitivesAndUsesMediaPulse() {
+        val caps = HapticCapabilities(
+            sdkInt = 35,
             vendor = HapticVendor.VIVO,
             hasVibrator = true,
             hasAmplitudeControl = true,
             systemHapticEnabled = false,
             viewAttached = true,
             supportsStandardEffects = true,
-            supportedPredefinedEffects = setOf(
-                NativeHapticsPlanner.EFFECT_CLICK,
-                NativeHapticsPlanner.EFFECT_TICK,
-            ),
             supportedPrimitives = setOf(
                 NativeHapticsPlanner.PRIMITIVE_CLICK,
                 NativeHapticsPlanner.PRIMITIVE_TICK,
@@ -83,52 +74,34 @@ class NativeHapticsTest {
             ),
         )
 
-        val pressPlan = NativeHapticsPlanner.plan(HapticSemantic.PRESS, vivoCaps)
-        assertEquals(2, pressPlan.size)
-        val first = pressPlan[0] as HapticAction.Pulse
-        assertEquals(HapticUsage.MEDIA, first.usage)
-        assertEquals(listOf(20L), first.pulse.timingsMs)
-        assertEquals(listOf(200), first.pulse.amplitudes)
-        // vivo View 兜底必须走 OriginOS 实测可用的 CONTEXT_CLICK，绝不走被吞掉的 KEYBOARD_TAP。
+        val tickPlan = NativeHapticsPlanner.plan(HapticSemantic.TICK, caps)
+        assertTrue(tickPlan.first() is HapticAction.Pulse)
+        val firstPulse = tickPlan.first() as HapticAction.Pulse
+        assertEquals(HapticUsage.MEDIA, firstPulse.usage)
+        assertEquals(HapticPulse.OneShot(14L, 140), firstPulse.pulse)
+        // OriginOS 不走不可靠的 Composition 原语。
+        assertFalse(tickPlan.any { it is HapticAction.Primitives })
+        // 末级 ViewFeedback 兜底改用 CONTEXT_CLICK，避开被吞的 KEYBOARD_TAP。
+        val viewFallback = tickPlan.last() as HapticAction.ViewFeedback
+        assertEquals(NativeHapticsPlanner.HFC_CONTEXT_CLICK, viewFallback.constant)
+
+        // OPEN/GRAB/ERROR 兜底改用 LONG_PRESS。
+        val grabPlan = NativeHapticsPlanner.plan(HapticSemantic.GRAB, caps)
         assertEquals(
-            HapticAction.ViewFeedback(NativeHapticsPlanner.HFC_CONTEXT_CLICK),
-            pressPlan[1],
+            NativeHapticsPlanner.HFC_LONG_PRESS,
+            (grabPlan.last() as HapticAction.ViewFeedback).constant,
         )
 
-        // 即使系统触摸反馈开启，vivo 仍走 USAGE_MEDIA 避免 OriginOS 触感通道白名单/强度拦截。
-        val vivoSysOn = vivoCaps.copy(systemHapticEnabled = true)
-        val tickPlan = NativeHapticsPlanner.plan(HapticSemantic.TICK, vivoSysOn)
-        assertTrue(tickPlan.none { it is HapticAction.Primitives || it is HapticAction.Predefined })
-        val tickPulse = tickPlan.first() as HapticAction.Pulse
-        assertEquals(HapticUsage.MEDIA, tickPulse.usage)
-        assertEquals(listOf(14L), tickPulse.pulse.timingsMs)
-
-        // 6 档线性马达时长与振幅呈清晰层次，error 为双脉冲。
-        val openPulse = (NativeHapticsPlanner.plan(HapticSemantic.OPEN, vivoCaps).first() as HapticAction.Pulse).pulse
-        val grabPulse = (NativeHapticsPlanner.plan(HapticSemantic.GRAB, vivoCaps).first() as HapticAction.Pulse).pulse
-        val errorPulse = (NativeHapticsPlanner.plan(HapticSemantic.ERROR, vivoCaps).first() as HapticAction.Pulse).pulse
-        assertTrue(tickPulse.pulse.timingsMs.first() < first.pulse.timingsMs.first())
-        assertTrue(first.pulse.timingsMs.first() < openPulse.timingsMs.first())
-        assertTrue(openPulse.timingsMs.first() < grabPulse.timingsMs.first())
-        assertEquals(3, errorPulse.timingsMs.size)
-        assertEquals(3, errorPulse.amplitudes?.size)
-
-        // Vibrator 失败时自动回退到 vivo 安全 View 常量（open -> LONG_PRESS）。
-        val fallbackExec = RecordingExecutor(pulseResult = false, viewResult = true)
-        assertTrue(NativeHapticsDispatcher.dispatch(HapticSemantic.OPEN, vivoCaps, fallbackExec))
-        assertEquals(
-            listOf(
-                HapticAction.Pulse(openPulse, HapticUsage.MEDIA),
-                HapticAction.ViewFeedback(NativeHapticsPlanner.HFC_LONG_PRESS),
-            ),
-            fallbackExec.calls,
-        )
+        // 即使系统触摸反馈开启，vivo 仍使用 USAGE_MEDIA 规避 OriginOS 6 拦截。
+        val enabledCaps = caps.copy(systemHapticEnabled = true)
+        val pressPlan = NativeHapticsPlanner.plan(HapticSemantic.PRESS, enabledCaps)
+        assertEquals(HapticUsage.MEDIA, (pressPlan.first() as HapticAction.Pulse).usage)
     }
 
     @Test
-    fun `vivo 低端转子马达使用足够起转的 ERM 时长且不传自定义振幅`() {
-        val budgetVivo = HapticCapabilities(
-            sdkInt = 34,
+    fun vivoBudgetErmUsesLongerDurationPulsesWithoutAmplitudeControl() {
+        val caps = HapticCapabilities(
+            sdkInt = 31,
             vendor = HapticVendor.VIVO,
             hasVibrator = true,
             hasAmplitudeControl = false,
@@ -137,30 +110,48 @@ class NativeHapticsTest {
             supportsStandardEffects = false,
         )
 
-        val tick = (NativeHapticsPlanner.plan(HapticSemantic.TICK, budgetVivo).first() as HapticAction.Pulse).pulse
-        val grab = (NativeHapticsPlanner.plan(HapticSemantic.GRAB, budgetVivo).first() as HapticAction.Pulse).pulse
-        assertNull(tick.amplitudes)
-        assertTrue(tick.timingsMs.first() >= 25L)
-        assertTrue(grab.timingsMs.first() > tick.timingsMs.first())
+        val tickPulse = (NativeHapticsPlanner.plan(HapticSemantic.TICK, caps).first() as HapticAction.Pulse).pulse
+        assertEquals(HapticPulse.OneShot(28L, HapticPulse.DEFAULT_AMPLITUDE), tickPulse)
+
+        val errorPulse = (NativeHapticsPlanner.plan(HapticSemantic.ERROR, caps).first() as HapticAction.Pulse).pulse
+        assertEquals(
+            HapticPulse.PatternWaveform(listOf(0L, 55L, 50L, 55L, 50L, 65L)),
+            errorPulse,
+        )
     }
 
     @Test
-    fun `小米 HyperOS 旗舰在系统触感开启时原样保留 View 原生 6 语义常量，返回 false 时自动降级 Vibrator`() {
-        val xiaomi14 = HapticCapabilities(
-            sdkInt = 37,
+    fun xiaomiAndOnePlusHidlPreserveNativePerformHapticFeedbackAndFallbackOnFailure() {
+        // 模拟小米 14 / 一加 8（HIDL HAL：supportsStandardEffects = true，即使无原语支持也保留原生 View 通道）。
+        val onePlusCaps = HapticCapabilities(
+            sdkInt = 33,
+            vendor = HapticVendor.OPPO,
+            hasVibrator = true,
+            hasAmplitudeControl = true,
+            systemHapticEnabled = true,
+            viewAttached = true,
+            supportsStandardEffects = true,
+            supportedPrimitives = emptySet(),
+        )
+        val onePlusPlan = NativeHapticsPlanner.plan(HapticSemantic.TICK, onePlusCaps)
+        assertEquals(
+            HapticAction.ViewFeedback(NativeHapticsPlanner.HFC_CLOCK_TICK),
+            onePlusPlan.first(),
+        )
+
+        val xiaomiCaps = HapticCapabilities(
+            sdkInt = 34,
             vendor = HapticVendor.XIAOMI,
             hasVibrator = true,
             hasAmplitudeControl = true,
             systemHapticEnabled = true,
             viewAttached = true,
             supportsStandardEffects = true,
-            supportedPredefinedEffects = setOf(
-                NativeHapticsPlanner.EFFECT_TICK,
-                NativeHapticsPlanner.EFFECT_CLICK,
-                NativeHapticsPlanner.EFFECT_HEAVY_CLICK,
-                NativeHapticsPlanner.EFFECT_DOUBLE_CLICK,
+            supportedPrimitives = setOf(
+                NativeHapticsPlanner.PRIMITIVE_CLICK,
+                NativeHapticsPlanner.PRIMITIVE_TICK,
+                NativeHapticsPlanner.PRIMITIVE_THUD,
             ),
-            supportedPrimitives = emptySet(),
         )
 
         val expectedConstants = mapOf(
@@ -171,116 +162,109 @@ class NativeHapticsTest {
             HapticSemantic.SUCCESS to NativeHapticsPlanner.HFC_CONFIRM,
             HapticSemantic.ERROR to NativeHapticsPlanner.HFC_REJECT,
         )
-        for ((semantic, expectedConstant) in expectedConstants) {
-            val exec = RecordingExecutor(viewResult = true)
-            assertTrue(NativeHapticsDispatcher.dispatch(semantic, xiaomi14, exec))
-            assertEquals(listOf(HapticAction.ViewFeedback(expectedConstant)), exec.calls)
+        for ((semantic, expectedConst) in expectedConstants) {
+            val plan = NativeHapticsPlanner.plan(semantic, xiaomiCaps)
+            assertEquals(HapticAction.ViewFeedback(expectedConst), plan.first())
+            assertTrue(plan.any { it is HapticAction.Pulse })
         }
 
-        // 若 View.performHapticFeedback 返回 false，自动落到 Predefined(USAGE_TOUCH) 而非静默失败。
-        val fallbackExec = RecordingExecutor(viewResult = false, predefinedResult = true)
-        assertTrue(NativeHapticsDispatcher.dispatch(HapticSemantic.PRESS, xiaomi14, fallbackExec))
-        assertEquals(
-            listOf(
-                HapticAction.ViewFeedback(NativeHapticsPlanner.HFC_KEYBOARD_TAP),
-                HapticAction.Predefined(NativeHapticsPlanner.EFFECT_CLICK, HapticUsage.TOUCH),
+        // 当 View.performHapticFeedback 返回 false 时，Dispatcher 必须自动降级而非静默返回成功。
+        val recorded = mutableListOf<String>()
+        val ok = NativeHapticsDispatcher.dispatch(
+            HapticSemantic.PRESS,
+            xiaomiCaps,
+            RecordingExecutor(
+                viewResult = false,
+                primitivesResult = true,
+                pulseResult = true,
+                log = recorded,
             ),
-            fallbackExec.calls,
         )
+        assertTrue(ok)
+        assertEquals(listOf("view:3", "primitives:TOUCH"), recorded)
     }
 
     @Test
-    fun `三星旗舰走原语通道，低端 ERM 机与无预设效果 OPPO 机跳过空实现 View 通道直走脉冲`() {
-        val samsungFlagship = HapticCapabilities(
+    fun samsungFlagshipUsesPrimitivesWithMediaUsageWhenSystemTouchOff() {
+        val flagship = HapticCapabilities(
             sdkInt = 34,
             vendor = HapticVendor.SAMSUNG,
             hasVibrator = true,
             hasAmplitudeControl = true,
-            systemHapticEnabled = true,
+            systemHapticEnabled = false,
             viewAttached = true,
             supportsStandardEffects = true,
-            supportedPredefinedEffects = setOf(NativeHapticsPlanner.EFFECT_CLICK),
             supportedPrimitives = setOf(
                 NativeHapticsPlanner.PRIMITIVE_CLICK,
                 NativeHapticsPlanner.PRIMITIVE_TICK,
                 NativeHapticsPlanner.PRIMITIVE_THUD,
             ),
         )
-        val flagshipExec = RecordingExecutor()
-        assertTrue(NativeHapticsDispatcher.dispatch(HapticSemantic.GRAB, samsungFlagship, flagshipExec))
-        val firstFlagship = flagshipExec.calls.first() as HapticAction.Primitives
-        assertEquals(NativeHapticsPlanner.PRIMITIVE_THUD, firstFlagship.steps.single().primitiveId)
-        assertEquals(HapticUsage.TOUCH, firstFlagship.usage)
 
-        val budgetSamsung = HapticCapabilities(
-            sdkInt = 33,
-            vendor = HapticVendor.SAMSUNG,
-            hasVibrator = true,
-            hasAmplitudeControl = false,
-            systemHapticEnabled = true,
-            viewAttached = true,
-            supportsStandardEffects = false,
-        )
-        val budgetExec = RecordingExecutor()
-        assertTrue(NativeHapticsDispatcher.dispatch(HapticSemantic.PRESS, budgetSamsung, budgetExec))
-        val budgetCall = budgetExec.calls.first() as HapticAction.Pulse
-        assertEquals(listOf(40L), budgetCall.pulse.timingsMs)
-        assertNull(budgetCall.pulse.amplitudes)
-
-        // 低端 OPPO（mSupportedEffects=[]）：supportsStandardEffects=false -> 跳过无效 View 通道直接走脉冲。
-        val budgetOppo = budgetSamsung.copy(vendor = HapticVendor.OPPO)
-        val oppoPlan = NativeHapticsPlanner.plan(HapticSemantic.TICK, budgetOppo)
-        assertTrue(oppoPlan.first() is HapticAction.Pulse)
+        val plan = NativeHapticsPlanner.plan(HapticSemantic.GRAB, flagship)
+        assertTrue(plan.first() is HapticAction.Primitives)
+        val prim = plan.first() as HapticAction.Primitives
+        assertEquals(HapticUsage.MEDIA, prim.usage)
+        assertEquals(NativeHapticsPlanner.PRIMITIVE_THUD, prim.steps.single().primitiveId)
     }
 
     @Test
-    fun `华为与荣耀跳过系统按键常量，按原语-预置-脉冲顺序稳定触发`() {
+    fun huaweiAndHonorWithoutPrimitivesDifferentiateAllSixSemanticsViaPulse() {
         val honorCaps = HapticCapabilities(
-            sdkInt = 35,
+            sdkInt = 34,
             vendor = HapticVendor.HONOR,
             hasVibrator = true,
             hasAmplitudeControl = true,
             systemHapticEnabled = true,
             viewAttached = true,
             supportsStandardEffects = true,
-            supportedPredefinedEffects = setOf(NativeHapticsPlanner.EFFECT_CLICK),
             supportedPrimitives = emptySet(),
         )
-        val plan = NativeHapticsPlanner.plan(HapticSemantic.PRESS, honorCaps)
-        assertEquals(
-            HapticAction.Predefined(NativeHapticsPlanner.EFFECT_CLICK, HapticUsage.TOUCH),
-            plan.first(),
-        )
-        assertTrue(plan[1] is HapticAction.Pulse)
 
-        // 系统触感关闭时，仍允许应用内开关通过 USAGE_MEDIA 出振。
-        val huaweiSysOff = honorCaps.copy(
-            vendor = HapticVendor.HUAWEI,
-            systemHapticEnabled = false,
-        )
-        val offPlan = NativeHapticsPlanner.plan(HapticSemantic.PRESS, huaweiSysOff)
-        assertEquals(
-            HapticAction.Predefined(NativeHapticsPlanner.EFFECT_CLICK, HapticUsage.MEDIA),
-            offPlan.first(),
-        )
+        val firstPulses = HapticSemantic.entries.map { semantic ->
+            val action = NativeHapticsPlanner.plan(semantic, honorCaps).first()
+            assertTrue("Expected Pulse for $semantic", action is HapticAction.Pulse)
+            val pulseAction = action as HapticAction.Pulse
+            assertEquals(HapticUsage.TOUCH, pulseAction.usage)
+            pulseAction.pulse
+        }
+        // 六个语义必须各自拥有独立的脉冲/波形，不得坍缩为同一效果（如全部变成 EFFECT_CLICK）。
+        assertEquals(HapticSemantic.entries.size, firstPulses.toSet().size)
     }
 
     @Test
-    fun `API 30 下 PRIMITIVE_THUD 不可用时 grab 安全降级为 PRIMITIVE_CLICK`() {
+    fun budgetDeviceWithUnsupportedStandardEffectsSkipsViewFeedback() {
+        val budgetOppo = HapticCapabilities(
+            sdkInt = 30,
+            vendor = HapticVendor.OPPO,
+            hasVibrator = true,
+            hasAmplitudeControl = false,
+            systemHapticEnabled = true,
+            viewAttached = true,
+            supportsStandardEffects = false,
+            supportedPrimitives = emptySet(),
+        )
+
+        val plan = NativeHapticsPlanner.plan(HapticSemantic.PRESS, budgetOppo)
+        assertTrue(plan.first() is HapticAction.Pulse)
+        val pulse = plan.first() as HapticAction.Pulse
+        assertEquals(HapticPulse.OneShot(36L, HapticPulse.DEFAULT_AMPLITUDE), pulse.pulse)
+    }
+
+    @Test
+    fun api30PrimitivesDoNotRequireApi31Thud() {
         val steps = NativeHapticsPlanner.resolvePrimitives(
             semantic = HapticSemantic.GRAB,
-            sdkInt = NativeHapticsPlanner.API_R,
-            supportedPrimitives = setOf(
-                NativeHapticsPlanner.PRIMITIVE_CLICK,
-                NativeHapticsPlanner.PRIMITIVE_THUD,
-            ),
+            supportedPrimitives = setOf(NativeHapticsPlanner.PRIMITIVE_CLICK),
+            sdkInt = 30,
         )
         assertNotNull(steps)
         assertEquals(NativeHapticsPlanner.PRIMITIVE_CLICK, steps!!.single().primitiveId)
     }
 
     @Test
-    fun `无振动马达设备（平板）静默成功且不派发任何通道`() {
+    fun motorlessTabletSkipsSilentlyWhileNullServiceRomStillFallsBackToView() {
+        // 明确无马达（vibrator.hasVibrator() == false）：返回空列表静默跳过。
         val tablet = HapticCapabilities(
             sdkInt = 34,
             vendor = HapticVendor.OTHER,
@@ -289,31 +273,72 @@ class NativeHapticsTest {
             systemHapticEnabled = true,
             viewAttached = true,
             supportsStandardEffects = false,
+            vibratorAvailable = false,
         )
-        val exec = RecordingExecutor()
-        assertTrue(NativeHapticsDispatcher.dispatch(HapticSemantic.PRESS, tablet, exec))
-        assertTrue(exec.calls.isEmpty())
-    }
+        assertTrue(NativeHapticsPlanner.plan(HapticSemantic.PRESS, tablet).isEmpty())
 
-    @Test
-    fun `全部通道都失败时返回 false 交由 Dart 兜底，且非法语义返回 null`() {
-        assertNull(HapticSemantic.fromWireName("unknown"))
-        val caps = HapticCapabilities(
+        // 少数魔改 ROM 无法获取 Vibrator 服务（hasVibrator = true, vibratorAvailable = false）：
+        // 仍通过安全 ViewFeedback 兜底，不直接放弃震动。
+        val exoticVivo = HapticCapabilities(
+            sdkInt = 35,
+            vendor = HapticVendor.VIVO,
+            hasVibrator = true,
+            hasAmplitudeControl = false,
+            systemHapticEnabled = false,
+            viewAttached = true,
+            supportsStandardEffects = false,
+            vibratorAvailable = false,
+        )
+        val exoticPlan = NativeHapticsPlanner.plan(HapticSemantic.PRESS, exoticVivo)
+        assertEquals(
+            listOf(HapticAction.ViewFeedback(NativeHapticsPlanner.HFC_CONTEXT_CLICK)),
+            exoticPlan,
+        )
+
+        // 当全部执行器都失败时，dispatch 返回 false 交由 Dart 兜底。
+        val failingCaps = HapticCapabilities(
             sdkInt = 34,
             vendor = HapticVendor.VIVO,
             hasVibrator = true,
             hasAmplitudeControl = true,
-            systemHapticEnabled = true,
+            systemHapticEnabled = false,
             viewAttached = true,
             supportsStandardEffects = true,
         )
-        val failingExec = RecordingExecutor(
-            viewResult = false,
-            primitiveResult = false,
-            predefinedResult = false,
-            pulseResult = false,
+        val log = mutableListOf<String>()
+        val result = NativeHapticsDispatcher.dispatch(
+            HapticSemantic.TICK,
+            failingCaps,
+            RecordingExecutor(
+                viewResult = false,
+                primitivesResult = false,
+                pulseResult = false,
+                log = log,
+            ),
         )
-        assertFalse(NativeHapticsDispatcher.dispatch(HapticSemantic.TICK, caps, failingExec))
-        assertEquals(2, failingExec.calls.size)
+        assertFalse(result)
+        assertEquals(listOf("pulse:MEDIA", "view:6"), log)
+    }
+
+    private class RecordingExecutor(
+        private val viewResult: Boolean,
+        private val primitivesResult: Boolean,
+        private val pulseResult: Boolean,
+        private val log: MutableList<String>,
+    ) : HapticExecutor {
+        override fun performViewFeedback(constant: Int): Boolean {
+            log += "view:$constant"
+            return viewResult
+        }
+
+        override fun vibratePrimitives(steps: List<PrimitiveStep>, usage: HapticUsage): Boolean {
+            log += "primitives:$usage"
+            return primitivesResult
+        }
+
+        override fun vibratePulse(pulse: HapticPulse, usage: HapticUsage): Boolean {
+            log += "pulse:$usage"
+            return pulseResult
+        }
     }
 }
