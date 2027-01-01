@@ -374,6 +374,85 @@ void main() {
     expect(layers.single.backdropKey, same(sharedKey));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'Impeller 冷启动着色器异步就绪（shaderReady false -> true）保持子 State 不重建，且停用后释放 BackdropFilterLayer',
+      (tester) async {
+    var initCount = 0;
+    var shaderInvocations = 0;
+
+    Widget buildHarness({
+      required bool shaderReady,
+      bool backdropEnabled = true,
+    }) {
+      return LiquidGlassCapabilityScope(
+        capability: LiquidGlassCapability(
+          supportsShaderFilter: true,
+          shaderReady: shaderReady,
+          shaderFilterBuilder: (_) {
+            shaderInvocations++;
+            return ui.ImageFilter.blur(sigmaX: 1.5, sigmaY: 1.5);
+          },
+        ),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 192,
+                height: 56,
+                child: LiquidGlassSurface(
+                  variant: LiquidGlassVariant.capsule,
+                  backdropEnabled: backdropEnabled,
+                  child: _CountingChild(onInit: () => initCount++),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    int countBackdropLayers() {
+      var count = 0;
+      void walk(Layer? node) {
+        if (node == null) return;
+        if (node is BackdropFilterLayer) count++;
+        if (node is ContainerLayer) {
+          var child = node.firstChild;
+          while (child != null) {
+            walk(child);
+            child = child.nextSibling;
+          }
+        }
+      }
+
+      walk(tester.binding.renderViews.first.debugLayer);
+      return count;
+    }
+
+    // 1. 冷启动着色器尚未就绪：走 frostedFallback 滤镜但保持同一渲染管线。
+    await tester.pumpWidget(buildHarness(shaderReady: false));
+    await tester.pumpAndSettle();
+    expect(initCount, 1);
+    expect(shaderInvocations, 0);
+    expect(countBackdropLayers(), 1);
+
+    // 2. 着色器异步加载完成：平滑切换到 shaderFilterBuilder，子 State 零重建。
+    await tester.pumpWidget(buildHarness(shaderReady: true));
+    await tester.pumpAndSettle();
+    expect(initCount, 1);
+    expect(shaderInvocations, greaterThanOrEqualTo(1));
+    expect(countBackdropLayers(), 1);
+
+    // 3. 停用 backdropEnabled 后彻底释放 BackdropFilterLayer。
+    await tester.pumpWidget(
+      buildHarness(shaderReady: true, backdropEnabled: false),
+    );
+    await tester.pumpAndSettle();
+    expect(initCount, 1);
+    expect(countBackdropLayers(), 0);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _CountingChild extends StatefulWidget {

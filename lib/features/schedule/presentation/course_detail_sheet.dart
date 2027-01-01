@@ -619,12 +619,7 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
       variant: LiquidGlassVariant.thickDetail,
     );
     final morphBg =
-        detailTokens.mode == LiquidGlassRenderMode.accessibilitySolid
-            ? detailTokens.morphAnchorColor
-            : Color.alphaBlend(
-                detailTokens.centerTint,
-                theme.scaffoldBackgroundColor,
-              );
+        detailTokens.resolveMorphBackground(theme.scaffoldBackgroundColor);
 
     PageMorphCoordinator.stage(
       path: '/course/edit',

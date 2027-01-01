@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:recess/app/build_error_fallback.dart';
 import 'package:recess/app/router.dart';
 import 'package:recess/core/theme/app_theme.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
 import 'package:recess/features/notification/application/reminder_settings_provider.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
@@ -19,6 +20,7 @@ import 'package:recess/features/widget/application/widget_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  LiquidGlassSurface.prewarmShader();
   // 应用内几乎不解码位图，收紧默认 100MB 图像缓存上限以降低内存峰值。
   PaintingBinding.instance.imageCache
     ..maximumSize = 50

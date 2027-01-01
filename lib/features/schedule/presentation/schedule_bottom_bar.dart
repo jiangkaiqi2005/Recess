@@ -10,6 +10,86 @@ import 'package:recess/features/schedule/domain/today_zoom_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_zoom_controller.dart';
 import 'package:recess/features/schedule/presentation/week_ruler_overlay.dart';
 
+/// 构建底部悬浮双段胶囊及其周标尺展开过渡快照共用的水滴指示器装饰。
+BoxDecoration buildScheduleDockIndicatorDecoration({
+  required ColorScheme scheme,
+  required Brightness brightness,
+  required bool isGlass,
+}) {
+  final isDark = brightness == Brightness.dark;
+  if (isGlass) {
+    return isDark
+        ? BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                const Color(0xFF8AAEFF).withValues(alpha: 0.34),
+                const Color(0xFF648EE8).withValues(alpha: 0.20),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.28),
+              width: 0.8,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.36),
+                blurRadius: 12,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          )
+        : BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.white.withValues(alpha: 0.82),
+                const Color(0xFFE8F1FF).withValues(alpha: 0.58),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.92),
+              width: 0.9,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF182033).withValues(alpha: 0.10),
+                blurRadius: 10,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          );
+  }
+  return BoxDecoration(
+    color: isDark
+        ? scheme.primaryContainer.withValues(alpha: 0.94)
+        : scheme.primaryContainer,
+    borderRadius: BorderRadius.circular(24),
+    border: Border.all(
+      color: scheme.primary.withValues(alpha: isDark ? 0.36 : 0.24),
+      width: 1.0,
+    ),
+  );
+}
+
+/// 底部双段胶囊及周标尺展开快照共用的段前景色（选中主色 / 未选中自适应高对比度）。
+Color scheduleDockSegmentForegroundColor({
+  required ColorScheme scheme,
+  required Brightness brightness,
+  required bool selected,
+  required bool isGlass,
+}) {
+  if (selected) return scheme.primary;
+  if (!isGlass) return scheme.onSurfaceVariant;
+  return scheme.onSurface.withValues(
+    alpha: brightness == Brightness.dark ? 0.90 : 0.86,
+  );
+}
+
 /// 课表页底部悬浮双段胶囊导航（对应规格 §4.1、§4.2、§4.3 与液态玻璃升级 #19）。
 ///
 /// - 占位高度严格保持 `barBodyHeight + safeBottom` 不变，周标尺伸展时绝不触发课表网格重排；
@@ -257,7 +337,6 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final scheme = theme.colorScheme;
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final glassMode = LiquidGlassSurface.resolveModeOf(
@@ -265,66 +344,11 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
       variant: LiquidGlassVariant.capsule,
     );
     final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
-
-    final BoxDecoration indicatorDecoration;
-    if (isGlass) {
-      indicatorDecoration = isDark
-          ? BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  const Color(0xFF8AAEFF).withValues(alpha: 0.34),
-                  const Color(0xFF648EE8).withValues(alpha: 0.20),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.28),
-                width: 0.8,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.36),
-                  blurRadius: 12,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            )
-          : BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.white.withValues(alpha: 0.82),
-                  const Color(0xFFE8F1FF).withValues(alpha: 0.58),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.92),
-                width: 0.9,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF182033).withValues(alpha: 0.10),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
-                ),
-              ],
-            );
-    } else {
-      indicatorDecoration = BoxDecoration(
-        color: isDark
-            ? scheme.primaryContainer.withValues(alpha: 0.94)
-            : scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: scheme.primary.withValues(alpha: isDark ? 0.36 : 0.24),
-          width: 1.0,
-        ),
-      );
-    }
+    final indicatorDecoration = buildScheduleDockIndicatorDecoration(
+      scheme: scheme,
+      brightness: theme.brightness,
+      isGlass: isGlass,
+    );
 
     final dockContent = AnimatedBuilder(
       animation: widget.zoomController.repaintListenable,
@@ -449,39 +473,6 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     );
   }
 
-  List<Shadow>? _glassTextShadows(Brightness brightness, bool isGlass) {
-    if (!isGlass) return null;
-    if (brightness == Brightness.dark) {
-      return [
-        Shadow(
-          color: Colors.black.withValues(alpha: 0.72),
-          blurRadius: 6,
-          offset: const Offset(0, 1),
-        ),
-      ];
-    }
-    return [
-      Shadow(
-        color: Colors.white.withValues(alpha: 0.86),
-        blurRadius: 6,
-        offset: const Offset(0, 0.5),
-      ),
-    ];
-  }
-
-  Color _segmentForegroundColor({
-    required ColorScheme scheme,
-    required Brightness brightness,
-    required bool selected,
-    required bool isGlass,
-  }) {
-    if (selected) return scheme.primary;
-    if (!isGlass) return scheme.onSurfaceVariant;
-    return scheme.onSurface.withValues(
-      alpha: brightness == Brightness.dark ? 0.90 : 0.86,
-    );
-  }
-
   Widget _buildScheduleSegment({
     required BuildContext context,
     required bool selected,
@@ -491,13 +482,16 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isReturn = direction != BackToCurrentDirection.none;
-    final fgColor = _segmentForegroundColor(
+    final fgColor = scheduleDockSegmentForegroundColor(
       scheme: scheme,
       brightness: theme.brightness,
       selected: selected,
       isGlass: isGlass,
     );
-    final textShadows = _glassTextShadows(theme.brightness, isGlass);
+    final textShadows = liquidGlassForegroundShadows(
+      brightness: theme.brightness,
+      isGlass: isGlass,
+    );
     final labelStyle = theme.textTheme.labelLarge?.copyWith(
       fontSize: 14,
       height: 1.15,
@@ -572,13 +566,16 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final fgColor = _segmentForegroundColor(
+    final fgColor = scheduleDockSegmentForegroundColor(
       scheme: scheme,
       brightness: theme.brightness,
       selected: selected,
       isGlass: isGlass,
     );
-    final textShadows = _glassTextShadows(theme.brightness, isGlass);
+    final textShadows = liquidGlassForegroundShadows(
+      brightness: theme.brightness,
+      isGlass: isGlass,
+    );
     final labelStyle = theme.textTheme.labelLarge?.copyWith(
       fontSize: 14,
       height: 1.15,

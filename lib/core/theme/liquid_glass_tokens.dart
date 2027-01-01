@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:recess/core/theme/app_theme.dart';
@@ -91,6 +92,15 @@ class LiquidGlassTokens {
 
   bool get isDark => brightness == Brightness.dark;
 
+  /// 计算页面生长转场起点的不透明锚点底色：
+  /// 无障碍实色档返回 [morphAnchorColor]，玻璃档把 [centerTint] 混合到 [opaqueBackdrop] 上。
+  Color resolveMorphBackground(Color opaqueBackdrop) {
+    if (mode == LiquidGlassRenderMode.accessibilitySolid) {
+      return morphAnchorColor;
+    }
+    return Color.alphaBlend(centerTint, opaqueBackdrop);
+  }
+
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
@@ -109,7 +119,8 @@ class LiquidGlassTokens {
         other.centerTint == centerTint &&
         other.edgeTint == edgeTint &&
         other.borderColor == borderColor &&
-        other.morphAnchorColor == morphAnchorColor;
+        other.morphAnchorColor == morphAnchorColor &&
+        listEquals(other.shadows, shadows);
   }
 
   @override
@@ -129,6 +140,7 @@ class LiquidGlassTokens {
         edgeTint,
         borderColor,
         morphAnchorColor,
+        Object.hashAll(shadows),
       );
 }
 
@@ -296,6 +308,25 @@ LiquidGlassTokens resolveLiquidGlassTokens({
         shadows: shadows,
       );
   }
+}
+
+/// 统一液态玻璃前景文字/图标可读性柔光阴影（无障碍实色档返回 `null`）。
+List<Shadow>? liquidGlassForegroundShadows({
+  required Brightness brightness,
+  required bool isGlass,
+  double blurRadius = 6.0,
+  double alphaScale = 1.0,
+}) {
+  if (!isGlass || alphaScale <= 0.001) return null;
+  final isDark = brightness == Brightness.dark;
+  final alpha = ((isDark ? 0.72 : 0.86) * alphaScale).clamp(0.0, 1.0);
+  return [
+    Shadow(
+      color: (isDark ? Colors.black : Colors.white).withValues(alpha: alpha),
+      blurRadius: blurRadius,
+      offset: Offset(0, isDark ? 1.0 : 0.5),
+    ),
+  ];
 }
 
 /// 生成基于 Rec.709 亮度保持的 4×5 饱和度矩阵，供磨砂降级档 `ColorFilter.matrix` 使用。

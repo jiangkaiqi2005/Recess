@@ -143,23 +143,11 @@ Widget buildGlassPillContent<T>(
           ? (isDark ? Colors.white : scheme.onPrimaryContainer)
           : (item.highlighted ? scheme.primary : scheme.onSurface));
 
-  final List<Shadow>? legibilityShadows = !isGlass
-      ? null
-      : (isDark
-          ? [
-              Shadow(
-                color: Colors.black.withValues(alpha: 0.65),
-                blurRadius: 6,
-                offset: const Offset(0, 1),
-              ),
-            ]
-          : [
-              Shadow(
-                color: Colors.white.withValues(alpha: 0.80),
-                blurRadius: 5,
-                offset: const Offset(0, 0.5),
-              ),
-            ]);
+  final legibilityShadows = liquidGlassForegroundShadows(
+    brightness: theme.brightness,
+    isGlass: isGlass,
+    blurRadius: 5.5,
+  );
 
   final badgeColor = item.iconBadgeColor;
   final Widget leadingIcon;
@@ -252,15 +240,13 @@ PageMorphAnchor buildGlassPillMorphAnchor<T>({
   required GlassPillMenuItem<T> item,
   required Brightness brightness,
   BuildContext? context,
-  Color? backgroundColor,
 }) {
-  final effectiveColor = backgroundColor ??
-      (context != null
-          ? LiquidGlassSurface.resolveTokensOf(
-              context,
-              variant: LiquidGlassVariant.capsule,
-            ).morphAnchorColor
-          : glassPillSurfaceColor(brightness));
+  final effectiveColor = context != null
+      ? LiquidGlassSurface.resolveTokensOf(
+          context,
+          variant: LiquidGlassVariant.capsule,
+        ).morphAnchorColor
+      : glassPillSurfaceColor(brightness);
   return PageMorphAnchor(
     rect: pillRect,
     backgroundColor: effectiveColor,

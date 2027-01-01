@@ -222,16 +222,13 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     BuildContext anchorContext,
     LiquidGlassTokens tokens,
   ) {
-    if (tokens.mode == LiquidGlassRenderMode.accessibilitySolid) {
-      return tokens.morphAnchorColor;
-    }
     final theme = Theme.of(anchorContext);
     final appBarBg =
         theme.appBarTheme.backgroundColor ?? theme.scaffoldBackgroundColor;
     final opaqueBackdrop = appBarBg.a >= 0.99
         ? appBarBg
         : Color.alphaBlend(appBarBg, theme.scaffoldBackgroundColor);
-    return Color.alphaBlend(tokens.centerTint, opaqueBackdrop);
+    return tokens.resolveMorphBackground(opaqueBackdrop);
   }
 
   PageMorphAnchor? _resolveSettingsAnchor() {
@@ -246,7 +243,10 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     );
     final fill = _resolveTopCapsuleMorphColor(anchorContext, tokens);
     final iconColor = theme.colorScheme.onSurface;
-    final iconShadows = _topCapsuleIconShadows(theme.brightness, tokens.mode);
+    final iconShadows = liquidGlassForegroundShadows(
+      brightness: theme.brightness,
+      isGlass: tokens.mode != LiquidGlassRenderMode.accessibilitySolid,
+    );
     return PageMorphAnchor(
       rect: rect,
       backgroundColor: fill,
@@ -1340,29 +1340,6 @@ class _PageDrivenWeekTitle extends StatelessWidget {
   }
 }
 
-List<Shadow>? _topCapsuleIconShadows(
-  Brightness brightness,
-  LiquidGlassRenderMode mode,
-) {
-  if (mode == LiquidGlassRenderMode.accessibilitySolid) return null;
-  if (brightness == Brightness.dark) {
-    return [
-      Shadow(
-        color: Colors.black.withValues(alpha: 0.72),
-        blurRadius: 6,
-        offset: const Offset(0, 1),
-      ),
-    ];
-  }
-  return [
-    Shadow(
-      color: Colors.white.withValues(alpha: 0.86),
-      blurRadius: 6,
-      offset: const Offset(0, 0.5),
-    ),
-  ];
-}
-
 /// 顶栏右侧 44 dp 高液态玻璃胶囊，容纳搜索（静默打开）与设置（触发 press 打开）两个图标。
 class _TopActionsCapsule extends StatelessWidget {
   final GlobalKey settingsKey;
@@ -1385,7 +1362,10 @@ class _TopActionsCapsule extends StatelessWidget {
       context,
       variant: LiquidGlassVariant.capsule,
     );
-    final iconShadows = _topCapsuleIconShadows(brightness, mode);
+    final iconShadows = liquidGlassForegroundShadows(
+      brightness: brightness,
+      isGlass: mode != LiquidGlassRenderMode.accessibilitySolid,
+    );
 
     return SizedBox(
       key: const Key('schedule-top-actions-capsule'),

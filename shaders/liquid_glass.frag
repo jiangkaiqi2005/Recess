@@ -91,10 +91,10 @@ void main() {
     color.b = mix(color.b, blueShift, 0.35 * lensCurve);
   }
 
-  // Rec.709 亮度保持提饱和（按预乘 Alpha 安全解算并回乘，防止亮边伪影）。
+  // Rec.709 亮度保持提饱和（按预乘 Alpha 安全解算并回乘 color.a，确保 rgb <= a）。
   float alpha = max(color.a, 0.0001);
   vec3 rgb = color.rgb / alpha;
   float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
   rgb = clamp(mix(vec3(luma), rgb, u_saturation), 0.0, 1.0);
-  frag_color = vec4(rgb * alpha, color.a);
+  frag_color = vec4(rgb * color.a, color.a);
 }

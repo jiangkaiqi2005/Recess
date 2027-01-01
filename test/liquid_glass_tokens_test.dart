@@ -234,4 +234,108 @@ void main() {
       expect(boosted[10] + boosted[11] + boosted[12], closeTo(1.0, 1e-6));
     });
   });
+
+  group('LiquidGlassTokens 值相等与共用辅助', () {
+    test('LiquidGlassTokens.== 与 hashCode 纳入 shadows 字段', () {
+      final base = resolveLiquidGlassTokens(
+        variant: LiquidGlassVariant.capsule,
+        brightness: Brightness.light,
+        mode: LiquidGlassRenderMode.liquidShader,
+      );
+      final sameShadows = LiquidGlassTokens(
+        variant: base.variant,
+        brightness: base.brightness,
+        mode: base.mode,
+        blurSigma: base.blurSigma,
+        saturation: base.saturation,
+        baseAlpha: base.baseAlpha,
+        lensScale: base.lensScale,
+        bevelWidth: base.bevelWidth,
+        dispersion: base.dispersion,
+        specularIntensity: base.specularIntensity,
+        rimStrokeWidth: base.rimStrokeWidth,
+        centerTint: base.centerTint,
+        edgeTint: base.edgeTint,
+        borderColor: base.borderColor,
+        morphAnchorColor: base.morphAnchorColor,
+        shadows: List<BoxShadow>.from(base.shadows),
+      );
+      final diffShadows = LiquidGlassTokens(
+        variant: base.variant,
+        brightness: base.brightness,
+        mode: base.mode,
+        blurSigma: base.blurSigma,
+        saturation: base.saturation,
+        baseAlpha: base.baseAlpha,
+        lensScale: base.lensScale,
+        bevelWidth: base.bevelWidth,
+        dispersion: base.dispersion,
+        specularIntensity: base.specularIntensity,
+        rimStrokeWidth: base.rimStrokeWidth,
+        centerTint: base.centerTint,
+        edgeTint: base.edgeTint,
+        borderColor: base.borderColor,
+        morphAnchorColor: base.morphAnchorColor,
+        shadows: const [
+          BoxShadow(color: Color(0x44000000), blurRadius: 8),
+        ],
+      );
+
+      expect(sameShadows, equals(base));
+      expect(sameShadows.hashCode, equals(base.hashCode));
+      expect(diffShadows, isNot(equals(base)));
+    });
+
+    test('resolveMorphBackground 在玻璃档混色、在无障碍实色档返回 morphAnchorColor', () {
+      const backdrop = Color(0xFFF6F7FB);
+      final glass = resolveLiquidGlassTokens(
+        variant: LiquidGlassVariant.thickDetail,
+        brightness: Brightness.light,
+        mode: LiquidGlassRenderMode.frostedFallback,
+      );
+      expect(
+        glass.resolveMorphBackground(backdrop),
+        Color.alphaBlend(glass.centerTint, backdrop),
+      );
+
+      final solid = resolveLiquidGlassTokens(
+        variant: LiquidGlassVariant.thickDetail,
+        brightness: Brightness.light,
+        mode: LiquidGlassRenderMode.accessibilitySolid,
+      );
+      expect(solid.resolveMorphBackground(backdrop), solid.morphAnchorColor);
+    });
+
+    test('liquidGlassForegroundShadows 在玻璃态按明暗生成阴影，实色或 0 透明返回 null', () {
+      expect(
+        liquidGlassForegroundShadows(
+          brightness: Brightness.light,
+          isGlass: false,
+        ),
+        isNull,
+      );
+      expect(
+        liquidGlassForegroundShadows(
+          brightness: Brightness.dark,
+          isGlass: true,
+          alphaScale: 0.0,
+        ),
+        isNull,
+      );
+      final light = liquidGlassForegroundShadows(
+        brightness: Brightness.light,
+        isGlass: true,
+        blurRadius: 4.0,
+      )!;
+      final dark = liquidGlassForegroundShadows(
+        brightness: Brightness.dark,
+        isGlass: true,
+        blurRadius: 4.0,
+      )!;
+      expect(light.single.blurRadius, 4.0);
+      expect(dark.single.blurRadius, 4.0);
+      expect(light.single.color.r, greaterThan(0.9));
+      expect(dark.single.color.r, lessThan(0.1));
+    });
+  });
 }

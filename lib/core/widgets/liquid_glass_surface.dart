@@ -220,6 +220,9 @@ class LiquidGlassSurface extends StatefulWidget {
     this.padding,
   });
 
+  /// 预热共享 GLSL 片段着色器缓存（非 Impeller 环境为空操作），避免首次长按或展开时异步就绪。
+  static void prewarmShader() => _LiquidGlassShaderCache.ensureLoaded();
+
   /// 解析当前上下文与档位对应的运行期渲染模式。
   static LiquidGlassRenderMode resolveModeOf(
     BuildContext context, {
@@ -411,12 +414,18 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       child: content,
     );
 
+    final supportsShaderFilter = capability?.supportsShaderFilter ??
+        ui.ImageFilter.isShaderFilterSupported;
+    final useShaderPipeline =
+        supportsShaderFilter && widget.variant.usesLensRefraction;
+
     final Widget filteredChild;
-    if (mode == LiquidGlassRenderMode.liquidShader) {
+    if (useShaderPipeline) {
       final effectiveKey = widget.backdropKey ??
           (widget.grouped ? BackdropGroup.of(context)?.backdropKey : null);
       filteredChild = _LiquidGlassShaderBackdrop(
         enabled: effectiveBackdropEnabled,
+        useShader: mode == LiquidGlassRenderMode.liquidShader,
         tokens: tokens,
         cornerRadius: _resolveMaxCornerRadius(widget.borderRadius),
         devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
@@ -472,6 +481,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
 
 class _LiquidGlassShaderBackdrop extends SingleChildRenderObjectWidget {
   final bool enabled;
+  final bool useShader;
   final LiquidGlassTokens tokens;
   final double cornerRadius;
   final double devicePixelRatio;
@@ -481,6 +491,7 @@ class _LiquidGlassShaderBackdrop extends SingleChildRenderObjectWidget {
 
   const _LiquidGlassShaderBackdrop({
     required this.enabled,
+    required this.useShader,
     required this.tokens,
     required this.cornerRadius,
     required this.devicePixelRatio,
@@ -494,6 +505,7 @@ class _LiquidGlassShaderBackdrop extends SingleChildRenderObjectWidget {
   _RenderLiquidGlassShaderBackdrop createRenderObject(BuildContext context) {
     return _RenderLiquidGlassShaderBackdrop(
       enabled: enabled,
+      useShader: useShader,
       tokens: tokens,
       cornerRadius: cornerRadius,
       devicePixelRatio: devicePixelRatio,
@@ -510,6 +522,7 @@ class _LiquidGlassShaderBackdrop extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..enabled = enabled
+      ..useShader = useShader
       ..tokens = tokens
       ..cornerRadius = cornerRadius
       ..devicePixelRatio = devicePixelRatio
@@ -521,6 +534,7 @@ class _LiquidGlassShaderBackdrop extends SingleChildRenderObjectWidget {
 
 class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
   bool _enabled;
+  bool _useShader;
   LiquidGlassTokens _tokens;
   double _cornerRadius;
   double _devicePixelRatio;
@@ -531,9 +545,11 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
   ui.FragmentShader? _fragmentShader;
   ui.ImageFilter? _cachedFilter;
   LiquidGlassShaderFrame? _lastFrame;
+  bool _cachedWasShader = false;
 
   _RenderLiquidGlassShaderBackdrop({
     required bool enabled,
+    required bool useShader,
     required LiquidGlassTokens tokens,
     required double cornerRadius,
     required double devicePixelRatio,
@@ -541,6 +557,7 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
     required ui.FragmentProgram? program,
     required LiquidGlassShaderFilterBuilder? shaderFilterBuilder,
   })  : _enabled = enabled,
+        _useShader = useShader,
         _tokens = tokens,
         _cornerRadius = cornerRadius,
         _devicePixelRatio = devicePixelRatio,
@@ -551,6 +568,13 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
   set enabled(bool value) {
     if (_enabled == value) return;
     _enabled = value;
+    markNeedsPaint();
+  }
+
+  set useShader(bool value) {
+    if (_useShader == value) return;
+    _useShader = value;
+    _invalidateFilter();
     markNeedsPaint();
   }
 
@@ -584,6 +608,7 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
   set program(ui.FragmentProgram? value) {
     if (identical(_program, value)) return;
     _program = value;
+    _disposeShader();
     _invalidateFilter();
     markNeedsPaint();
   }
@@ -591,8 +616,16 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
   set shaderFilterBuilder(LiquidGlassShaderFilterBuilder? value) {
     if (_shaderFilterBuilder == value) return;
     _shaderFilterBuilder = value;
+    if (value != null) {
+      _disposeShader();
+    }
     _invalidateFilter();
     markNeedsPaint();
+  }
+
+  void _disposeShader() {
+    _fragmentShader?.dispose();
+    _fragmentShader = null;
   }
 
   void _invalidateFilter() {
@@ -609,6 +642,7 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     if (!_enabled || child == null || size.isEmpty) {
+      layer = null;
       super.paint(context, offset);
       return;
     }
@@ -616,6 +650,7 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
     final globalLogical =
         MatrixUtils.transformRect(getTransformTo(null), Offset.zero & size);
     if (globalLogical.isEmpty) {
+      layer = null;
       super.paint(context, offset);
       return;
     }
@@ -660,18 +695,47 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
     }());
   }
 
+  ui.ImageFilter _buildFrostedFallbackFilter() {
+    final blur = ui.ImageFilter.blur(
+      sigmaX: _tokens.blurSigma,
+      sigmaY: _tokens.blurSigma,
+      tileMode: ui.TileMode.clamp,
+    );
+    if ((_tokens.saturation - 1.0).abs() > 0.01) {
+      return ui.ImageFilter.compose(
+        outer: ui.ColorFilter.matrix(
+          liquidGlassSaturationMatrix(_tokens.saturation),
+        ),
+        inner: blur,
+      );
+    }
+    return blur;
+  }
+
   ui.ImageFilter _resolveFilter(LiquidGlassShaderFrame frame) {
-    if (_cachedFilter != null && _lastFrame == frame) {
+    if (_cachedFilter != null &&
+        _cachedWasShader == _useShader &&
+        (!_useShader || _lastFrame == frame)) {
+      return _cachedFilter!;
+    }
+    if (!_useShader) {
+      _cachedFilter = _buildFrostedFallbackFilter();
+      _cachedWasShader = false;
+      _lastFrame = null;
       return _cachedFilter!;
     }
     if (_shaderFilterBuilder != null) {
       _cachedFilter = _shaderFilterBuilder!(frame);
+      _cachedWasShader = true;
       _lastFrame = frame;
       return _cachedFilter!;
     }
     final program = _program;
     if (program != null && ui.ImageFilter.isShaderFilterSupported) {
-      final nextShader = program.fragmentShader()
+      // 复用单一长生命周期 FragmentShader：避免每帧重复分配，同时避免提前 dispose 导致
+      // 待合成的 _FragmentShaderImageFilter 在 addToScene 时触发 native FML_CHECK。
+      final shader = _fragmentShader ??= program.fragmentShader();
+      shader
         ..setFloat(2, frame.globalPhysicalRect.left)
         ..setFloat(3, frame.globalPhysicalRect.top)
         ..setFloat(4, frame.globalPhysicalRect.width)
@@ -682,33 +746,27 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
         ..setFloat(9, frame.physicalBlurPx)
         ..setFloat(10, frame.saturation)
         ..setFloat(11, frame.physicalDispersion);
-      final nextFilter = ui.ImageFilter.shader(
-        nextShader,
+      _cachedFilter = ui.ImageFilter.shader(
+        shader,
         filterQuality: ui.FilterQuality.low,
       );
-      final oldShader = _fragmentShader;
-      _fragmentShader = nextShader;
-      _cachedFilter = nextFilter;
+      _cachedWasShader = true;
       _lastFrame = frame;
-      oldShader?.dispose();
-      return nextFilter;
+      return _cachedFilter!;
     }
-    _cachedFilter = ui.ImageFilter.blur(
-      sigmaX: _tokens.blurSigma,
-      sigmaY: _tokens.blurSigma,
-      tileMode: ui.TileMode.clamp,
-    );
+    _cachedFilter = _buildFrostedFallbackFilter();
+    _cachedWasShader = false;
     _lastFrame = frame;
     return _cachedFilter!;
   }
 
   @override
   void dispose() {
-    super.dispose();
-    _fragmentShader?.dispose();
-    _fragmentShader = null;
+    layer = null;
+    _disposeShader();
     _cachedFilter = null;
     _lastFrame = null;
+    super.dispose();
   }
 }
 

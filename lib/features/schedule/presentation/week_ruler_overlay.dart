@@ -935,7 +935,6 @@ class _MorphingDockGhost extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isDark = theme.brightness == Brightness.dark;
     final zoomProgress = snapshot?.zoomProgress ?? 0.0;
     final wasZoomed = snapshot?.wasZoomed ?? false;
     final onToday = zoomProgress.clamp(0.0, 1.0) >= 0.5;
@@ -951,66 +950,27 @@ class _MorphingDockGhost extends StatelessWidget {
       variant: LiquidGlassVariant.capsule,
     );
     final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
-    final BoxDecoration indicatorDecoration;
-    if (isGlass) {
-      indicatorDecoration = isDark
-          ? BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  const Color(0xFF8AAEFF).withValues(alpha: 0.34),
-                  const Color(0xFF648EE8).withValues(alpha: 0.20),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.28),
-                width: 0.8,
-              ),
-            )
-          : BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Colors.white.withValues(alpha: 0.82),
-                  const Color(0xFFE8F1FF).withValues(alpha: 0.58),
-                ],
-              ),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.92),
-                width: 0.9,
-              ),
-            );
-    } else {
-      indicatorDecoration = BoxDecoration(
-        color: isDark
-            ? scheme.primaryContainer.withValues(alpha: 0.94)
-            : scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: scheme.primary.withValues(alpha: isDark ? 0.36 : 0.24),
-          width: 1.0,
-        ),
-      );
-    }
-    final unselectedFg = isGlass
-        ? scheme.onSurface.withValues(alpha: isDark ? 0.90 : 0.86)
-        : scheme.onSurfaceVariant;
-    final textShadows = isGlass
-        ? [
-            Shadow(
-              color: (isDark ? Colors.black : Colors.white)
-                  .withValues(alpha: isDark ? 0.72 : 0.86),
-              blurRadius: 6,
-              offset: Offset(0, isDark ? 1.0 : 0.5),
-            ),
-          ]
-        : null;
-    final scheduleFg = !onToday ? scheme.primary : unselectedFg;
-    final todayFg = onToday ? scheme.primary : unselectedFg;
+    final indicatorDecoration = buildScheduleDockIndicatorDecoration(
+      scheme: scheme,
+      brightness: theme.brightness,
+      isGlass: isGlass,
+    );
+    final textShadows = liquidGlassForegroundShadows(
+      brightness: theme.brightness,
+      isGlass: isGlass,
+    );
+    final scheduleFg = scheduleDockSegmentForegroundColor(
+      scheme: scheme,
+      brightness: theme.brightness,
+      selected: !onToday,
+      isGlass: isGlass,
+    );
+    final todayFg = scheduleDockSegmentForegroundColor(
+      scheme: scheme,
+      brightness: theme.brightness,
+      selected: onToday,
+      isGlass: isGlass,
+    );
     final scheduleIcon = isReturn
         ? (dir == BackToCurrentDirection.right
             ? Icons.arrow_forward_rounded
@@ -1150,16 +1110,11 @@ class _WeekRulerBubble extends StatelessWidget {
     final subtitleColor = isGlass
         ? (isDark ? const Color(0xFFC6D4EC) : const Color(0xFF2E3B52))
         : scheme.onSurfaceVariant;
-    final textShadows = isGlass
-        ? [
-            Shadow(
-              color: (isDark ? Colors.black : Colors.white)
-                  .withValues(alpha: isDark ? 0.68 : 0.85),
-              blurRadius: 5,
-              offset: Offset(0, isDark ? 1.0 : 0.5),
-            ),
-          ]
-        : null;
+    final textShadows = liquidGlassForegroundShadows(
+      brightness: theme.brightness,
+      isGlass: isGlass,
+      blurRadius: 5.0,
+    );
 
     final dateRange = formatWeekDateRange(semesterStart, week);
     final subtitle = dateRange != null
@@ -1423,17 +1378,12 @@ class _WeekRulerBarsPainter extends CustomPainter {
         final tickBaseColor = isCurrent
             ? colorScheme.primary
             : (isGlass ? glassTickColor : colorScheme.onSurfaceVariant);
-        final tickShadows = isGlass
-            ? [
-                Shadow(
-                  color: (isDark ? Colors.black : Colors.white).withValues(
-                    alpha: (isDark ? 0.70 : 0.85) * labelAlpha,
-                  ),
-                  blurRadius: 3,
-                  offset: Offset(0, isDark ? 1.0 : 0.5),
-                ),
-              ]
-            : null;
+        final tickShadows = liquidGlassForegroundShadows(
+          brightness: isDark ? Brightness.dark : Brightness.light,
+          isGlass: isGlass,
+          blurRadius: 3.0,
+          alphaScale: labelAlpha,
+        );
         final painter = TextPainter(
           text: TextSpan(
             text: '$w',
