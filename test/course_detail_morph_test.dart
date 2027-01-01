@@ -1,6 +1,9 @@
+import 'dart:ui' as ui;
+
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,6 +11,9 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/course_platform.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/models/semester.dart';
+import 'package:recess/core/motion/page_morph.dart';
+import 'package:recess/core/theme/app_theme.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
@@ -227,6 +233,9 @@ void main() {
       WidgetTester tester, {
       Brightness brightness = Brightness.light,
       List<CoursePlatform> platforms = const [],
+      LiquidGlassCapability? capability,
+      bool highContrast = false,
+      bool useAppTheme = false,
     }) async {
       await tester.binding.setSurfaceSize(const Size(360, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -241,13 +250,32 @@ void main() {
       );
       addTearDown(container.dispose);
 
+      Widget app = MaterialApp(
+        theme: useAppTheme
+            ? (brightness == Brightness.dark ? AppTheme.dark : AppTheme.light)
+            : ThemeData(brightness: brightness),
+        home: ScheduleScreen(now: () => today),
+      );
+      if (highContrast) {
+        app = MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 800),
+            highContrast: true,
+          ),
+          child: app,
+        );
+      }
+      if (capability != null) {
+        app = LiquidGlassCapabilityScope(
+          capability: capability,
+          child: app,
+        );
+      }
+
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: MaterialApp(
-            theme: ThemeData(brightness: brightness),
-            home: ScheduleScreen(now: () => today),
-          ),
+          child: app,
         ),
       );
       await tester.pumpAndSettle();
@@ -259,7 +287,7 @@ void main() {
       }
     }
 
-    testWidgets('卡片按下缩到 0.97，松手从按压矩形直接长成详情，原位隐藏、收起恢复且静态模糊无 BackdropFilter',
+    testWidgets('卡片按下缩到 0.97，松手从按压矩形直接长成厚磨砂玻璃详情，原位隐藏、收起恢复且静态模糊无 BackdropFilter',
         (tester) async {
       await tester.runAsync(() => seedDefault());
       await pumpSchedule(tester);
@@ -291,12 +319,39 @@ void main() {
         closeTo(unscaledRect.width * pressedScale, 2.0),
       );
 
-      // 展开到位：宽度 屏宽-40 (320)，垂直居中于原卡片中心，静态模糊 RawImage 存在、无 BackdropFilter。
+      // 展开到位：宽度 屏宽-40 (320)，StaticBlurBackdrop 零 BackdropFilter，正文挂载 thickDetail 厚磨砂玻璃。
       await tester.pumpAndSettle();
-      final settledRect =
-          tester.getRect(find.byKey(const Key('course-detail-card')));
+      final detailCard = find.byKey(const Key('course-detail-card'));
+      final settledRect = tester.getRect(detailCard);
       expect(settledRect.width, closeTo(320.0, 0.5));
-      expect(find.byType(BackdropFilter), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(StaticBlurBackdrop),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      final glassFinder = find.descendant(
+        of: detailCard,
+        matching: find.byType(LiquidGlassSurface),
+      );
+      expect(glassFinder, findsOneWidget);
+      final glass = tester.widget<LiquidGlassSurface>(glassFinder);
+      expect(glass.variant, LiquidGlassVariant.thickDetail);
+      expect(glass.showSpecularRim, isTrue);
+      expect(glass.backdropEnabled, isTrue);
+      expect(
+        find.descendant(
+          of: detailCard,
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      // 底部按钮栏透明融入厚磨砂玻璃面，不再使用不透明 ColoredBox。
+      expect(
+        tester.widget(find.byKey(const Key('course-detail-footer'))),
+        isNot(isA<ColoredBox>()),
+      );
       expect(find.byKey(const Key('static-blur-backdrop-image')), findsOneWidget);
       final scrim = tester.widget<ColoredBox>(
         find.byKey(const Key('static-blur-backdrop-scrim')),
@@ -945,5 +1000,379 @@ void main() {
       expect(tester.binding.hasScheduledFrame, isFalse);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      '普通课与整周课详情正文均挂载 thickDetail 厚磨砂玻璃（禁边缘透镜折射），覆盖浅深主题、无障碍降级与底栏退入静态模糊层',
+      (tester) async {
+        await tester.runAsync(
+          () => seedDefault(
+            fullWeeks: const [
+              FullWeekCourse(
+                id: 'fw1',
+                semesterId: 's1',
+                name: '软件工程综合实践',
+                teacher: '陈教授',
+                location: '实训中心 201',
+                weeks: [2, 3],
+                notes: '提交设计说明书',
+              ),
+            ],
+          ),
+        );
+        const platforms = [
+          CoursePlatform(
+            purpose: CoursePlatformPurpose.onlineCourse,
+            name: '超星学习通',
+            url: 'https://mooc.example.com',
+          ),
+        ];
+
+        final detailCard = find.byKey(const Key('course-detail-card'));
+        final detailGlass = find.descendant(
+          of: detailCard,
+          matching: find.byType(LiquidGlassSurface),
+        );
+        final detailBackdrop = find.descendant(
+          of: detailCard,
+          matching: find.byType(BackdropFilter),
+        );
+
+        for (final brightness in Brightness.values) {
+          // 1. 支持着色器滤镜的 Impeller 环境：普通课与整周课详情仍跳过边缘透镜折射（thickDetail 走 frostedFallback）。
+          final detailShaderFrames = <LiquidGlassShaderFrame>[];
+          await pumpSchedule(
+            tester,
+            brightness: brightness,
+            useAppTheme: true,
+            platforms: platforms,
+            capability: LiquidGlassCapability(
+              supportsShaderFilter: true,
+              shaderReady: true,
+              shaderFilterBuilder: (frame) {
+                detailShaderFrames.add(frame);
+                return ui.ImageFilter.blur(
+                  sigmaX: frame.physicalBlurPx,
+                  sigmaY: frame.physicalBlurPx,
+                );
+              },
+            ),
+          );
+
+          // 1a. 普通课程详情
+          await tester.tap(find.byType(CourseCard).first);
+          await tester.pumpAndSettle();
+
+          expect(detailGlass, findsOneWidget);
+          final regularSurface = tester.widget<LiquidGlassSurface>(detailGlass);
+          expect(regularSurface.variant, LiquidGlassVariant.thickDetail);
+          expect(regularSurface.showSpecularRim, isTrue);
+          expect(regularSurface.backdropEnabled, isTrue);
+          expect(
+            LiquidGlassSurface.resolveModeOf(
+              tester.element(detailGlass),
+              variant: LiquidGlassVariant.thickDetail,
+            ),
+            LiquidGlassRenderMode.frostedFallback,
+          );
+          expect(
+            detailShaderFrames.where(
+              (f) => f.variant == LiquidGlassVariant.thickDetail,
+            ),
+            isEmpty,
+            reason: 'thickDetail 不得对密集正文启用着色器边缘透镜折射',
+          );
+          expect(detailBackdrop, findsOneWidget);
+          expect(tester.widget<BackdropFilter>(detailBackdrop).enabled, isTrue);
+
+          // 顶部色带与厚磨砂正文无缝衔接，底栏按钮区透明覆盖在厚磨砂玻璃上且所有信息可见。
+          final bandRect =
+              tester.getRect(find.byKey(const Key('course-detail-color-band')));
+          final glassRect = tester.getRect(detailGlass);
+          final footerRect =
+              tester.getRect(find.byKey(const Key('course-detail-footer')));
+          expect(glassRect.top, closeTo(bandRect.bottom, 0.5));
+          expect(footerRect.bottom, closeTo(glassRect.bottom, 0.5));
+          expect(find.text('赵老师'), findsOneWidget);
+          expect(find.text('B3105'), findsOneWidget);
+          expect(find.text('网课 · 超星学习通'), findsOneWidget);
+          expect(find.text('带实验指导书'), findsOneWidget);
+
+          // 底部悬浮导航底栏位于 StaticBlurBackdropHost 内，并被静态模糊图与压暗层完整覆盖；
+          // 点击底栏位置触发的是详情遮罩关闭，不会误入单日视图。
+          final bottomBarFinder = find.byKey(const Key('schedule-bottom-bar'));
+          expect(
+            find.ancestor(
+              of: bottomBarFinder,
+              matching: find.byType(StaticBlurBackdropHost),
+            ),
+            findsOneWidget,
+          );
+          final dockRect =
+              tester.getRect(find.byKey(const Key('schedule-dock-capsule')));
+          final blurImageRect = tester
+              .getRect(find.byKey(const Key('static-blur-backdrop-image')));
+          final scrimRect = tester
+              .getRect(find.byKey(const Key('static-blur-backdrop-scrim')));
+          expect(blurImageRect.contains(dockRect.center), isTrue);
+          expect(scrimRect.contains(dockRect.center), isTrue);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+
+          await tester.tapAt(
+            tester.getCenter(find.byKey(const Key('schedule-dock-today'))),
+          );
+          await tester.pumpAndSettle();
+          expect(detailCard, findsNothing);
+          expect(find.text('第 2 周'), findsOneWidget);
+
+          // 1b. 整周课详情同样挂载 thickDetail 厚磨砂玻璃（禁边缘透镜折射）且静止零 Ticker。
+          await tester.tap(find.text('软件工程综合实践 · 整周'));
+          await tester.pumpAndSettle();
+          expect(detailGlass, findsOneWidget);
+          final fullWeekSurface =
+              tester.widget<LiquidGlassSurface>(detailGlass);
+          expect(fullWeekSurface.variant, LiquidGlassVariant.thickDetail);
+          expect(fullWeekSurface.showSpecularRim, isTrue);
+          expect(fullWeekSurface.backdropEnabled, isTrue);
+          expect(
+            detailShaderFrames.where(
+              (f) => f.variant == LiquidGlassVariant.thickDetail,
+            ),
+            isEmpty,
+          );
+          expect(detailBackdrop, findsOneWidget);
+          expect(find.text('陈教授'), findsOneWidget);
+          expect(find.text('实训中心 201'), findsOneWidget);
+          expect(find.text('提交设计说明书'), findsOneWidget);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+
+          // 2. accessibilitySolid（reduceTransparency 与系统 highContrast）：普通课与整周课均降级零 BackdropFilter。
+          await pumpSchedule(
+            tester,
+            brightness: brightness,
+            useAppTheme: true,
+            platforms: platforms,
+            capability: const LiquidGlassCapability(
+              supportsShaderFilter: true,
+              shaderReady: true,
+              reduceTransparency: true,
+            ),
+          );
+          await tester.tap(find.byType(CourseCard).first);
+          await tester.pumpAndSettle();
+          expect(detailGlass, findsOneWidget);
+          expect(
+            LiquidGlassSurface.resolveModeOf(
+              tester.element(detailGlass),
+              variant: LiquidGlassVariant.thickDetail,
+            ),
+            LiquidGlassRenderMode.accessibilitySolid,
+          );
+          expect(detailBackdrop, findsNothing);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+
+          await pumpSchedule(
+            tester,
+            brightness: brightness,
+            useAppTheme: true,
+            platforms: platforms,
+            highContrast: true,
+          );
+          await tester.tap(find.text('软件工程综合实践 · 整周'));
+          await tester.pumpAndSettle();
+          expect(detailGlass, findsOneWidget);
+          expect(
+            LiquidGlassSurface.resolveModeOf(
+              tester.element(detailGlass),
+              variant: LiquidGlassVariant.thickDetail,
+            ),
+            LiquidGlassRenderMode.accessibilitySolid,
+          );
+          expect(detailBackdrop, findsNothing);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    testWidgets(
+      '无来源淡入与原卡消失淡出期间暂停实时 BackdropFilter 避开局部透明层隔离，停稳后自动开启且编辑转场锚点底色校准',
+      (tester) async {
+        PageMorphCoordinator.resetForTest();
+        addTearDown(PageMorphCoordinator.resetForTest);
+        await tester.binding.setSurfaceSize(const Size(360, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        const course = Course(
+          id: 'c1',
+          semesterId: 's1',
+          name: '数字逻辑',
+          teacher: '刘老师',
+          location: 'C201',
+          dayOfWeek: 4,
+          startSection: 1,
+          endSection: 2,
+          weeks: [1, 2],
+        );
+
+        final pushed = <Route<dynamic>>[];
+        var originAvailable = true;
+        const origin = Rect.fromLTWH(40, 120, 46, 108);
+        final router = GoRouter(
+          initialLocation: '/',
+          observers: [_RecordingObserver(pushed)],
+          routes: [
+            GoRoute(
+              path: '/',
+              pageBuilder: (_, state) => MaterialPage<void>(
+                key: state.pageKey,
+                child: Scaffold(
+                  body: Column(
+                    children: [
+                      Builder(
+                        builder: (context) => TextButton(
+                          onPressed: () =>
+                              showCourseDetailSheet(context, course, const {}),
+                          child: const Text('打开无来源详情'),
+                        ),
+                      ),
+                      Builder(
+                        builder: (context) => TextButton(
+                          onPressed: () => showCourseDetailSheet(
+                            context,
+                            course,
+                            const {},
+                            originRect: origin,
+                            resolveReturnRect: () =>
+                                originAvailable ? origin : null,
+                          ),
+                          child: const Text('打开可失效来源详情'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            GoRoute(
+              path: '/course/edit',
+              pageBuilder: (_, state) => PageMorphCoordinator.buildPage(
+                state: state,
+                child: const Scaffold(body: Text('编辑占位')),
+              ),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              coursePlatformsProvider
+                  .overrideWith((ref, key) => Stream.value(const [])),
+            ],
+            child: MaterialApp.router(
+              theme: AppTheme.light,
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final detailCard = find.byKey(const Key('course-detail-card'));
+        final detailGlass = find.descendant(
+          of: detailCard,
+          matching: find.byType(LiquidGlassSurface),
+        );
+        final detailBackdrop = find.descendant(
+          of: detailCard,
+          matching: find.byType(BackdropFilter),
+        );
+
+        // 1. 无来源淡入中段（overallOpacity < 1.0）：停用实时 BackdropFilter 避开 OpacityLayer saveLayer 隔离。
+        await tester.tap(find.text('打开无来源详情'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 48));
+        expect(
+          tester.widget<LiquidGlassSurface>(detailGlass).backdropEnabled,
+          isFalse,
+        );
+        expect(tester.widget<BackdropFilter>(detailBackdrop).enabled, isFalse);
+
+        // 停稳展开后：启用实时厚磨砂玻璃，静止零 Ticker。
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<LiquidGlassSurface>(detailGlass).backdropEnabled,
+          isTrue,
+        );
+        expect(tester.widget<BackdropFilter>(detailBackdrop).enabled, isTrue);
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        // 2. 点击「编辑课程」：无缝推入 MorphPageRoute，起点底色为不透明厚磨砂校准色。
+        await tester.tap(find.text('编辑课程'));
+        await tester.pumpAndSettle();
+        expect(pushed.last, isA<MorphPageRoute<void>>());
+        final editRoute = pushed.last as MorphPageRoute<void>;
+        final expectedTokens = resolveLiquidGlassTokens(
+          variant: LiquidGlassVariant.thickDetail,
+          brightness: Brightness.light,
+          mode: LiquidGlassRenderMode.frostedFallback,
+        );
+        final expectedFill = Color.alphaBlend(
+          expectedTokens.centerTint,
+          AppTheme.light.scaffoldBackgroundColor,
+        );
+        expect(editRoute.spec.origin.backgroundColor.a, closeTo(1.0, 0.002));
+        expect(
+          editRoute.spec.origin.backgroundColor.r,
+          closeTo(expectedFill.r, 0.004),
+        );
+        expect(
+          editRoute.spec.origin.backgroundColor.g,
+          closeTo(expectedFill.g, 0.004),
+        );
+        expect(
+          editRoute.spec.origin.backgroundColor.b,
+          closeTo(expectedFill.b, 0.004),
+        );
+        router.pop();
+        await tester.pumpAndSettle();
+
+        // 3. 原卡消失（targetGone）退场淡出中段：立即暂停实时 BackdropFilter，防止 OpacityLayer 隔离。
+        await tester.tap(find.text('打开可失效来源详情'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<BackdropFilter>(detailBackdrop).enabled, isTrue);
+        originAvailable = false;
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 64));
+        expect(
+          tester.widget<LiquidGlassSurface>(detailGlass).backdropEnabled,
+          isFalse,
+        );
+        expect(tester.widget<BackdropFilter>(detailBackdrop).enabled, isFalse);
+
+        await tester.pumpAndSettle();
+        expect(detailCard, findsNothing);
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
+}
+
+class _RecordingObserver extends NavigatorObserver {
+  final List<Route<dynamic>> pushed;
+  _RecordingObserver(this.pushed);
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    pushed.add(route);
+  }
 }

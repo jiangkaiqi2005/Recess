@@ -11,10 +11,10 @@ import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/motion/page_morph.dart';
-import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/glass_pill_menu.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
@@ -218,22 +218,46 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     );
   }
 
+  Color _resolveTopCapsuleMorphColor(
+    BuildContext anchorContext,
+    LiquidGlassTokens tokens,
+  ) {
+    final theme = Theme.of(anchorContext);
+    final appBarBg =
+        theme.appBarTheme.backgroundColor ?? theme.scaffoldBackgroundColor;
+    final opaqueBackdrop = appBarBg.a >= 0.99
+        ? appBarBg
+        : Color.alphaBlend(appBarBg, theme.scaffoldBackgroundColor);
+    return tokens.resolveMorphBackground(opaqueBackdrop);
+  }
+
   PageMorphAnchor? _resolveSettingsAnchor() {
     if (!mounted) return null;
     final rect = resolveVisibleGlobalRect(_settingsButtonKey, context);
     if (rect == null) return null;
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final fill = (isDark ? AppColors.surfaceDark : AppColors.surfaceLight)
-        .withValues(alpha: 0.96);
+    final anchorContext = _settingsButtonKey.currentContext ?? context;
+    final theme = Theme.of(anchorContext);
+    final tokens = LiquidGlassSurface.resolveTokensOf(
+      anchorContext,
+      variant: LiquidGlassVariant.capsule,
+    );
+    final fill = _resolveTopCapsuleMorphColor(anchorContext, tokens);
     final iconColor = theme.colorScheme.onSurface;
+    final iconShadows = liquidGlassForegroundShadows(
+      brightness: theme.brightness,
+      isGlass: tokens.mode != LiquidGlassRenderMode.accessibilitySolid,
+    );
     return PageMorphAnchor(
       rect: rect,
       backgroundColor: fill,
       borderRadius: rect.shortestSide / 2,
       centerContent: true,
-      contentBuilder: (_) =>
-          Icon(Icons.settings_outlined, size: 21, color: iconColor),
+      contentBuilder: (_) => Icon(
+        Icons.settings_outlined,
+        size: 21,
+        color: iconColor,
+        shadows: iconShadows,
+      ),
     );
   }
 
@@ -525,6 +549,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                                         item: item,
                                         brightness:
                                             Theme.of(context).brightness,
+                                        context: context,
                                       ),
                                       resolveReturnTarget:
                                           _resolveTitleMenuAnchor,
@@ -548,6 +573,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                                         item: item,
                                         brightness:
                                             Theme.of(context).brightness,
+                                        context: context,
                                       ),
                                       resolveReturnTarget:
                                           _resolveTitleMenuAnchor,
@@ -1314,7 +1340,7 @@ class _PageDrivenWeekTitle extends StatelessWidget {
   }
 }
 
-/// 顶栏右侧 44 dp 高胶囊，容纳搜索（静默打开）与设置（触发 press 打开）两个图标。
+/// 顶栏右侧 44 dp 高液态玻璃胶囊，容纳搜索（静默打开）与设置（触发 press 打开）两个图标。
 class _TopActionsCapsule extends StatelessWidget {
   final GlobalKey settingsKey;
   final VoidCallback onSearch;
@@ -1326,49 +1352,48 @@ class _TopActionsCapsule extends StatelessWidget {
     required this.onSettings,
   });
 
+  static const double height = 44.0;
+  static const double radius = height * 0.5;
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final fill = (isDark ? AppColors.surfaceDark : AppColors.surfaceLight)
-        .withValues(alpha: 0.96);
-    final border = isDark
-        ? Colors.white.withValues(alpha: 0.10)
-        : AppColors.outlineLight.withValues(alpha: 0.80);
+    final brightness = Theme.of(context).brightness;
+    final mode = LiquidGlassSurface.resolveModeOf(
+      context,
+      variant: LiquidGlassVariant.capsule,
+    );
+    final iconShadows = liquidGlassForegroundShadows(
+      brightness: brightness,
+      isGlass: mode != LiquidGlassRenderMode.accessibilitySolid,
+    );
 
-    return Container(
+    return SizedBox(
       key: const Key('schedule-top-actions-capsule'),
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: border, width: 1.0),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _CapsuleIconButton(
-            icon: Icons.search_rounded,
-            tooltip: '搜索课程',
-            onTap: onSearch,
-          ),
-          KeyedSubtree(
-            key: settingsKey,
-            child: _CapsuleIconButton(
-              icon: Icons.settings_outlined,
-              tooltip: '设置',
-              onTap: onSettings,
+      height: height,
+      child: LiquidGlassSurface(
+        variant: LiquidGlassVariant.capsule,
+        borderRadius: BorderRadius.circular(radius),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _CapsuleIconButton(
+              icon: Icons.search_rounded,
+              tooltip: '搜索课程',
+              iconShadows: iconShadows,
+              onTap: onSearch,
             ),
-          ),
-        ],
+            KeyedSubtree(
+              key: settingsKey,
+              child: _CapsuleIconButton(
+                icon: Icons.settings_outlined,
+                tooltip: '设置',
+                iconShadows: iconShadows,
+                onTap: onSettings,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1377,11 +1402,13 @@ class _TopActionsCapsule extends StatelessWidget {
 class _CapsuleIconButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
+  final List<Shadow>? iconShadows;
   final VoidCallback onTap;
 
   const _CapsuleIconButton({
     required this.icon,
     required this.tooltip,
+    required this.iconShadows,
     required this.onTap,
   });
 
@@ -1400,7 +1427,12 @@ class _CapsuleIconButton extends StatelessWidget {
             width: 42,
             height: 42,
             child: Center(
-              child: Icon(icon, size: 21, color: iconColor),
+              child: Icon(
+                icon,
+                size: 21,
+                color: iconColor,
+                shadows: iconShadows,
+              ),
             ),
           ),
         ),

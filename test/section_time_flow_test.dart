@@ -89,6 +89,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.settings));
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('自定义节次时间'), 200);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('自定义节次时间'));
     await tester.pumpAndSettle();
     return (container, router);

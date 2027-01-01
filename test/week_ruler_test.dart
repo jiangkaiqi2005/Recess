@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,12 +13,15 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/motion/app_motion.dart';
+import 'package:recess/core/theme/app_theme.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/semester_repository.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/week_ruler_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
+import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 
 void main() {
@@ -256,6 +261,9 @@ void main() {
       WidgetTester tester, {
       int totalWeeks = 20,
       bool disableAnimations = false,
+      ThemeData? theme,
+      LiquidGlassCapability? capability,
+      bool highContrast = false,
     }) async {
       AppHaptics.clock = tester.binding.clock.now;
       await tester.binding.setSurfaceSize(const Size(360, 800));
@@ -309,16 +317,31 @@ void main() {
       );
       addTearDown(container.dispose);
 
+      Widget materialApp = MaterialApp(
+        theme: theme,
+        home: ScheduleScreen(now: () => fixedNow),
+      );
+      if (capability != null) {
+        materialApp = LiquidGlassCapabilityScope(
+          capability: capability,
+          child: materialApp,
+        );
+      }
       Widget app = UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(home: ScheduleScreen(now: () => fixedNow)),
+        child: materialApp,
       );
-      if (disableAnimations) {
+      if (disableAnimations || highContrast) {
         tester.platformDispatcher.accessibilityFeaturesTestValue =
-            const FakeAccessibilityFeatures(disableAnimations: true);
+            FakeAccessibilityFeatures(
+          disableAnimations: disableAnimations,
+          highContrast: highContrast,
+        );
         addTearDown(
           tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
         );
+      } else {
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
       }
       await tester.pumpWidget(app);
       await tester.pumpAndSettle();
@@ -355,12 +378,45 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(haptics, ['open']);
-      // 占位高度严格保持不变，零 BackdropFilter。
+      // 占位高度严格保持不变；周标尺升级为 .regularRuler 液态玻璃且移除后方 92% 渐变遮罩，
+      // 网格保持零 BackdropFilter，隐藏后的底栏同步暂停实时采样。
       expect(
         tester.getSize(find.byKey(const Key('schedule-bottom-bar'))).height,
         barHeightBefore,
       );
-      expect(find.byType(BackdropFilter), findsNothing);
+      expect(
+        find.byKey(const ValueKey('week-ruler-gradient-slot')),
+        findsNothing,
+      );
+      final barGlassFinder = find.descendant(
+        of: find.byKey(const Key('week-ruler-bar')),
+        matching: find.byType(LiquidGlassSurface),
+      );
+      expect(barGlassFinder, findsOneWidget);
+      final barGlass = tester.widget<LiquidGlassSurface>(barGlassFinder);
+      expect(barGlass.variant, LiquidGlassVariant.regularRuler);
+      expect(barGlass.grouped, isTrue);
+      final barBackdropFinder = find.descendant(
+        of: find.byKey(const Key('week-ruler-bar')),
+        matching: find.byType(BackdropFilter),
+      );
+      expect(barBackdropFinder, findsOneWidget);
+      expect(tester.widget<BackdropFilter>(barBackdropFinder).enabled, isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(WeekView),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      for (final bf in tester.widgetList<BackdropFilter>(
+        find.descendant(
+          of: find.byKey(const Key('schedule-bottom-bar')),
+          matching: find.byType(BackdropFilter),
+        ),
+      )) {
+        expect(bf.enabled, isFalse);
+      }
 
       // 标尺展开为 (360 - 32) × 96，且刚展开停留在第 17 周不跳周！
       final rulerSize =
@@ -904,6 +960,335 @@ void main() {
       expect(find.byKey(const Key('week-ruler-bubble')), findsNothing);
       expect(find.text('第 17 周'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        '悬浮气泡挂载 .regularRuler 液态玻璃、与标尺共享 BackdropKey、无外层 Opacity 隔离并在浅深主题保持高对比文案',
+        (tester) async {
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        await pumpSchedule(tester, theme: theme);
+        final isDark = theme.brightness == Brightness.dark;
+        final scheme = theme.colorScheme;
+
+        final scheduleCenter =
+            tester.getCenter(find.byKey(const Key('schedule-dock-schedule')));
+        final gesture = await tester.startGesture(scheduleCenter);
+        await tester.pump(
+          AppMotion.longPressDuration + const Duration(milliseconds: 20),
+        );
+        await tester.pumpAndSettle();
+
+        final barFinder = find.byKey(const Key('week-ruler-bar'));
+        final bubbleSlotFinder =
+            find.byKey(const ValueKey('week-ruler-bubble-slot'));
+        final bubbleFinder = find.byKey(const Key('week-ruler-bubble'));
+        expect(barFinder, findsOneWidget);
+        expect(bubbleSlotFinder, findsOneWidget);
+        expect(bubbleFinder, findsOneWidget);
+
+        // 气泡挂载统一 LiquidGlassSurface(regularRuler, grouped: true) 且无外层 Opacity 隔离 BackdropFilter。
+        final bubbleGlassFinder = find.descendant(
+          of: bubbleFinder,
+          matching: find.byType(LiquidGlassSurface),
+        );
+        expect(bubbleGlassFinder, findsOneWidget);
+        final bubbleGlass =
+            tester.widget<LiquidGlassSurface>(bubbleGlassFinder);
+        expect(bubbleGlass.variant, LiquidGlassVariant.regularRuler);
+        expect(bubbleGlass.grouped, isTrue);
+        expect(bubbleGlass.intensity, closeTo(1.0, 1e-6));
+
+        final outerOpacity = find.descendant(
+          of: bubbleSlotFinder,
+          matching: find.ancestor(
+            of: bubbleGlassFinder,
+            matching: find.byType(Opacity),
+          ),
+        );
+        expect(
+          outerOpacity,
+          findsNothing,
+          reason: '不得在 BackdropFilter 外层包裹 Opacity saveLayer 隔离背景采样',
+        );
+
+        // 标尺主体与悬浮气泡在 BackdropGroup 下共享同一非空 BackdropKey。
+        final barBackdrop = tester.renderObject<RenderBackdropFilter>(
+          find.descendant(
+            of: barFinder,
+            matching: find.byType(BackdropFilter),
+          ),
+        );
+        final bubbleBackdrop = tester.renderObject<RenderBackdropFilter>(
+          find.descendant(
+            of: bubbleFinder,
+            matching: find.byType(BackdropFilter),
+          ),
+        );
+        expect(barBackdrop.backdropKey, isNotNull);
+        expect(bubbleBackdrop.backdropKey, same(barBackdrop.backdropKey));
+
+        // 浅深主题气泡前景对齐 .regularRuler 衬底高对比文本色与微光晕。
+        final titleText = tester.widget<Text>(
+          find.byKey(const Key('week-ruler-bubble-title')),
+        );
+        final subtitleText = tester.widget<Text>(
+          find.byKey(const Key('week-ruler-bubble-subtitle')),
+        );
+        expect(titleText.style?.color, scheme.onSurface);
+        expect(titleText.style?.shadows, isNotEmpty);
+        expect(
+          subtitleText.style?.color,
+          isDark ? const Color(0xFFC6D4EC) : const Color(0xFF2E3B52),
+        );
+        expect(subtitleText.style?.fontWeight, FontWeight.w600);
+
+        // 上移超 140 dp 进入取消区，取消提示同样清晰可读。
+        final rulerRect = tester.getRect(barFinder);
+        await gesture.moveTo(Offset(scheduleCenter.dx, rulerRect.top - 160));
+        await tester.pump(const Duration(milliseconds: 40));
+        final cancelText = tester.widget<Text>(
+          find.byKey(const Key('week-ruler-cancel-text')),
+        );
+        expect(cancelText.data, '松手回到第 17 周');
+        expect(cancelText.style?.color, scheme.onSurface);
+        expect(cancelText.style?.shadows, isNotEmpty);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('week-ruler-bar')), findsNothing);
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets(
+        '通过能力接缝在浅深主题覆盖周标尺与气泡的 liquidShader / frostedFallback / accessibilitySolid 三档并保持周视图零模糊零 Ticker',
+        (tester) async {
+      for (final theme in [AppTheme.light, AppTheme.dark]) {
+        final dpr = tester.view.devicePixelRatio;
+
+        // 1. liquidShader 档：标尺主体与悬浮气泡均进入 .regularRuler 着色器折射并共享 BackdropKey。
+        final shaderFrames = <LiquidGlassShaderFrame>[];
+        await pumpSchedule(
+          tester,
+          theme: theme,
+          capability: LiquidGlassCapability(
+            supportsShaderFilter: true,
+            shaderReady: true,
+            shaderFilterBuilder: (frame) {
+              shaderFrames.add(frame);
+              return ui.ImageFilter.blur(
+                sigmaX: frame.physicalBlurPx,
+                sigmaY: frame.physicalBlurPx,
+              );
+            },
+          ),
+        );
+
+        final scheduleCenter =
+            tester.getCenter(find.byKey(const Key('schedule-dock-schedule')));
+        var gesture = await tester.startGesture(scheduleCenter);
+        await tester.pump(
+          AppMotion.longPressDuration + const Duration(milliseconds: 20),
+        );
+        await tester.pumpAndSettle();
+
+        final barGlassFinder = find.descendant(
+          of: find.byKey(const Key('week-ruler-bar')),
+          matching: find.byType(LiquidGlassSurface),
+        );
+        final bubbleGlassFinder = find.descendant(
+          of: find.byKey(const Key('week-ruler-bubble')),
+          matching: find.byType(LiquidGlassSurface),
+        );
+        expect(
+          LiquidGlassSurface.resolveModeOf(
+            tester.element(barGlassFinder),
+            variant: LiquidGlassVariant.regularRuler,
+          ),
+          LiquidGlassRenderMode.liquidShader,
+        );
+        expect(
+          LiquidGlassSurface.resolveModeOf(
+            tester.element(bubbleGlassFinder),
+            variant: LiquidGlassVariant.regularRuler,
+          ),
+          LiquidGlassRenderMode.liquidShader,
+        );
+
+        final regularFrames = shaderFrames
+            .where((f) => f.variant == LiquidGlassVariant.regularRuler)
+            .toList();
+        expect(
+          regularFrames.any(
+            (f) =>
+                (f.globalPhysicalRect.width - 328.0 * dpr).abs() < 4.0 &&
+                (f.globalPhysicalRect.height - 96.0 * dpr).abs() < 4.0 &&
+                f.physicalLensScale > 0.0 &&
+                (f.saturation - 1.70).abs() < 0.01 &&
+                f.brightness == theme.brightness,
+          ),
+          isTrue,
+          reason: '周标尺主体应以 .regularRuler 物理尺寸与折射参数调用着色器',
+        );
+        expect(
+          regularFrames.any(
+            (f) =>
+                (f.globalPhysicalRect.width - 156.0 * dpr).abs() < 4.0 &&
+                (f.globalPhysicalRect.height - 60.0 * dpr).abs() < 4.0 &&
+                f.physicalLensScale > 0.0 &&
+                f.brightness == theme.brightness,
+          ),
+          isTrue,
+          reason: '悬浮气泡应以 .regularRuler 物理尺寸与折射参数调用着色器',
+        );
+
+        // 验证层树中标尺主体与悬浮气泡的 BackdropFilterLayer 共享同一非空 BackdropKey。
+        final backdropLayers = <BackdropFilterLayer>[];
+        void collectLayers(Layer? node) {
+          if (node == null) return;
+          if (node is BackdropFilterLayer) backdropLayers.add(node);
+          if (node is ContainerLayer) {
+            var child = node.firstChild;
+            while (child != null) {
+              collectLayers(child);
+              child = child.nextSibling;
+            }
+          }
+        }
+
+        collectLayers(tester.binding.renderViews.first.debugLayer);
+        final rulerLayers =
+            backdropLayers.where((l) => l.backdropKey != null).toList();
+        expect(rulerLayers, hasLength(2));
+        expect(rulerLayers[0].backdropKey, same(rulerLayers[1].backdropKey));
+        expect(
+          find.descendant(
+            of: find.byType(WeekView),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsNothing,
+        );
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('week-ruler-backdrop')));
+        await tester.pumpAndSettle();
+        expect(tester.binding.hasScheduledFrame, isFalse);
+
+        // 2. frostedFallback 档
+        await pumpSchedule(
+          tester,
+          theme: theme,
+          capability: const LiquidGlassCapability(
+            supportsShaderFilter: false,
+            shaderReady: false,
+          ),
+        );
+        gesture = await tester.startGesture(scheduleCenter);
+        await tester.pump(
+          AppMotion.longPressDuration + const Duration(milliseconds: 20),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          LiquidGlassSurface.resolveModeOf(
+            tester.element(barGlassFinder),
+            variant: LiquidGlassVariant.regularRuler,
+          ),
+          LiquidGlassRenderMode.frostedFallback,
+        );
+        expect(
+          LiquidGlassSurface.resolveModeOf(
+            tester.element(bubbleGlassFinder),
+            variant: LiquidGlassVariant.regularRuler,
+          ),
+          LiquidGlassRenderMode.frostedFallback,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('week-ruler-bar')),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('week-ruler-bubble')),
+            matching: find.byType(BackdropFilter),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        await gesture.up();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('week-ruler-backdrop')));
+        await tester.pumpAndSettle();
+
+        // 3. accessibilitySolid 档（减弱透明度与系统高对比度）
+        for (final useHighContrast in [false, true]) {
+          await pumpSchedule(
+            tester,
+            theme: theme,
+            highContrast: useHighContrast,
+            capability: useHighContrast
+                ? null
+                : const LiquidGlassCapability(
+                    supportsShaderFilter: true,
+                    shaderReady: true,
+                    reduceTransparency: true,
+                  ),
+          );
+          gesture = await tester.startGesture(scheduleCenter);
+          await tester.pump(
+            AppMotion.longPressDuration + const Duration(milliseconds: 20),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            LiquidGlassSurface.resolveModeOf(
+              tester.element(barGlassFinder),
+              variant: LiquidGlassVariant.regularRuler,
+            ),
+            LiquidGlassRenderMode.accessibilitySolid,
+          );
+          expect(
+            LiquidGlassSurface.resolveModeOf(
+              tester.element(bubbleGlassFinder),
+              variant: LiquidGlassVariant.regularRuler,
+            ),
+            LiquidGlassRenderMode.accessibilitySolid,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('week-ruler-bar')),
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: find.byKey(const Key('week-ruler-bubble')),
+              matching: find.byType(BackdropFilter),
+            ),
+            findsNothing,
+          );
+          final solidSubtitle = tester.widget<Text>(
+            find.byKey(const Key('week-ruler-bubble-subtitle')),
+          );
+          expect(solidSubtitle.style?.color, theme.colorScheme.onSurfaceVariant);
+          expect(solidSubtitle.style?.shadows, isNull);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+
+          await gesture.up();
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('week-ruler-backdrop')));
+          await tester.pumpAndSettle();
+          expect(tester.binding.hasScheduledFrame, isFalse);
+        }
+
+        expect(tester.takeException(), isNull);
+      }
     });
   });
 }

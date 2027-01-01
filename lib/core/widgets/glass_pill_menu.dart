@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/motion/page_morph.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 
@@ -92,11 +93,13 @@ class PillMenuLayout {
   }
 }
 
-/// 胶囊底色（与菜单渲染保持一致，供页面生长转场无缝衔接）。
+/// 胶囊页面生长转场起点底色（与统一液态玻璃 `capsule` 档位 [LiquidGlassTokens.morphAnchorColor] 对齐）。
 Color glassPillSurfaceColor(Brightness brightness) {
-  return brightness == Brightness.dark
-      ? const Color(0xF51A2231)
-      : const Color(0xFAFFFFFF);
+  return resolveLiquidGlassTokens(
+    variant: LiquidGlassVariant.capsule,
+    brightness: brightness,
+    mode: LiquidGlassRenderMode.frostedFallback,
+  ).morphAnchorColor;
 }
 
 /// 胶囊当前真实绘制的不透明度：命中判定与画面渲染共用，避免「可见点不中 / 透明可误触」。
@@ -129,31 +132,76 @@ Widget buildGlassPillContent<T>(
   final theme = Theme.of(context);
   final isDark = theme.brightness == Brightness.dark;
   final scheme = theme.colorScheme;
+  final isGlass = LiquidGlassSurface.resolveModeOf(
+        context,
+        variant: LiquidGlassVariant.capsule,
+      ) !=
+      LiquidGlassRenderMode.accessibilitySolid;
   final fgColor = item.destructive
       ? scheme.error
       : (hovered
           ? (isDark ? Colors.white : scheme.onPrimaryContainer)
           : (item.highlighted ? scheme.primary : scheme.onSurface));
 
+  final legibilityShadows = liquidGlassForegroundShadows(
+    brightness: theme.brightness,
+    isGlass: isGlass,
+    blurRadius: 5.5,
+  );
+
   final badgeColor = item.iconBadgeColor;
-  final Widget leadingIcon = badgeColor != null
-      ? Container(
-          width: 30,
-          height: 30,
-          decoration: BoxDecoration(
-            color: badgeColor.withValues(alpha: isDark ? 0.24 : 0.14),
-            shape: BoxShape.circle,
-          ),
-          alignment: Alignment.center,
-          child: Icon(
-            item.icon,
-            size: 18,
-            color: isDark
-                ? Color.lerp(badgeColor, Colors.white, 0.28)
-                : badgeColor,
-          ),
-        )
-      : Icon(item.icon, size: 20, color: fgColor);
+  final Widget leadingIcon;
+  if (badgeColor != null) {
+    final Color badgeFill;
+    final Color badgeBorder;
+    final Color iconColor;
+    if (isGlass) {
+      if (isDark) {
+        badgeFill = Color.alphaBlend(
+          badgeColor.withValues(alpha: hovered ? 0.34 : 0.28),
+          const Color(0xFF0F172A).withValues(alpha: 0.52),
+        );
+        badgeBorder =
+            Color.lerp(badgeColor, Colors.white, 0.30)!.withValues(alpha: 0.36);
+        iconColor = Color.lerp(badgeColor, Colors.white, 0.38)!;
+      } else {
+        badgeFill = Color.alphaBlend(
+          badgeColor.withValues(alpha: hovered ? 0.22 : 0.18),
+          Colors.white.withValues(alpha: 0.72),
+        );
+        badgeBorder = badgeColor.withValues(alpha: 0.28);
+        iconColor = Color.lerp(badgeColor, const Color(0xFF0F172A), 0.14)!;
+      }
+    } else {
+      badgeFill = badgeColor.withValues(alpha: isDark ? 0.28 : 0.16);
+      badgeBorder = badgeColor.withValues(alpha: isDark ? 0.42 : 0.30);
+      iconColor = isDark
+          ? Color.lerp(badgeColor, Colors.white, 0.36)!
+          : Color.lerp(badgeColor, const Color(0xFF0F172A), 0.12)!;
+    }
+    leadingIcon = Container(
+      width: 30,
+      height: 30,
+      decoration: BoxDecoration(
+        color: badgeFill,
+        shape: BoxShape.circle,
+        border: Border.all(color: badgeBorder, width: 0.8),
+      ),
+      alignment: Alignment.center,
+      child: Icon(
+        item.icon,
+        size: 18,
+        color: iconColor,
+      ),
+    );
+  } else {
+    leadingIcon = Icon(
+      item.icon,
+      size: 20,
+      color: fgColor,
+      shadows: legibilityShadows,
+    );
+  }
 
   return Padding(
     padding: EdgeInsets.only(
@@ -177,6 +225,7 @@ Widget buildGlassPillContent<T>(
               fontWeight: hovered || item.highlighted
                   ? FontWeight.w600
                   : FontWeight.w500,
+              shadows: legibilityShadows,
             ),
           ),
         ),
@@ -190,10 +239,17 @@ PageMorphAnchor buildGlassPillMorphAnchor<T>({
   required Rect pillRect,
   required GlassPillMenuItem<T> item,
   required Brightness brightness,
+  BuildContext? context,
 }) {
+  final effectiveColor = context != null
+      ? LiquidGlassSurface.resolveTokensOf(
+          context,
+          variant: LiquidGlassVariant.capsule,
+        ).morphAnchorColor
+      : glassPillSurfaceColor(brightness);
   return PageMorphAnchor(
     rect: pillRect,
-    backgroundColor: glassPillSurfaceColor(brightness),
+    backgroundColor: effectiveColor,
     borderRadius: pillRect.shortestSide / 2,
     centerContent: false,
     contentBuilder: (ctx) => Align(
@@ -977,6 +1033,8 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
   final List<_ScheduledStagger> _pendingStaggers = <_ScheduledStagger>[];
   late final Listenable _spatialRelayout = Listenable.merge(_pillControllers);
 
+  // 所有同屏胶囊共享同一稳定的 BackdropKey，避免悬停重绘重建键并合并单次 backdrop 纹理读取。
+  final BackdropKey _pillsBackdropKey = BackdropKey();
   final _MeasuredLayoutBox _measuredLayoutBox = _MeasuredLayoutBox();
   PillMenuLayout? _fallbackLayout;
   int? _hoveredIndex;
@@ -1483,41 +1541,45 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
               },
             ),
 
-            // 2. 贴合各自内容宽度（高 52 dp、间隔 8 dp）且首帧从触发中心起飞的胶囊列表。
+            // 2. 贴合各自内容宽度（高 52 dp、间隔 8 dp）且首帧从触发中心起飞的液态玻璃胶囊列表，
+            //    经共享 BackdropGroup 合并单次 backdrop 采样以控制多胶囊渲染开销。
             Positioned.fill(
-              child: CustomMultiChildLayout(
-                delegate: _PillMenuLayoutDelegate(
-                  anchorRect: widget.anchorRect,
-                  screenPadding: media.padding,
-                  itemCount: widget.items.length,
-                  preferredHorizontalAlignment:
-                      widget.preferredHorizontalAlignment,
-                  preferUpward: widget.preferUpward,
-                  spatialAnimations: _pillControllers,
-                  reduceMotion: reduceMotion,
-                  layoutBox: _measuredLayoutBox,
-                  relayout: _spatialRelayout,
-                ),
-                children: [
-                  for (var i = 0; i < widget.items.length; i++)
-                    LayoutId(
-                      id: i,
-                      child: _SpringGlassPill<T>(
-                        pillItemKey: ValueKey('glass-pill-item-$i'),
-                        pillBoxKey: _itemKeys[i],
-                        item: widget.items[i],
-                        spatialAnimation: _pillControllers[i],
-                        opacityAnimation: _opacityControllers[i],
-                        hoverAnimation: _hoverControllers[i],
-                        hovered: _hoveredIndex == i,
-                        selected: _selectedIndex == i,
-                        handoffHidden: _handoffToPage && _selectedIndex == i,
-                        closing: _closing,
-                        reduceMotion: reduceMotion,
-                        onSemanticTap: () => _select(i),
+              child: BackdropGroup(
+                backdropKey: _pillsBackdropKey,
+                child: CustomMultiChildLayout(
+                  delegate: _PillMenuLayoutDelegate(
+                    anchorRect: widget.anchorRect,
+                    screenPadding: media.padding,
+                    itemCount: widget.items.length,
+                    preferredHorizontalAlignment:
+                        widget.preferredHorizontalAlignment,
+                    preferUpward: widget.preferUpward,
+                    spatialAnimations: _pillControllers,
+                    reduceMotion: reduceMotion,
+                    layoutBox: _measuredLayoutBox,
+                    relayout: _spatialRelayout,
+                  ),
+                  children: [
+                    for (var i = 0; i < widget.items.length; i++)
+                      LayoutId(
+                        id: i,
+                        child: _SpringGlassPill<T>(
+                          pillItemKey: ValueKey('glass-pill-item-$i'),
+                          pillBoxKey: _itemKeys[i],
+                          item: widget.items[i],
+                          spatialAnimation: _pillControllers[i],
+                          opacityAnimation: _opacityControllers[i],
+                          hoverAnimation: _hoverControllers[i],
+                          hovered: _hoveredIndex == i,
+                          selected: _selectedIndex == i,
+                          handoffHidden: _handoffToPage && _selectedIndex == i,
+                          closing: _closing,
+                          reduceMotion: reduceMotion,
+                          onSemanticTap: () => _select(i),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
 
@@ -1579,58 +1641,63 @@ class _SpringGlassPill<T> extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scheme = theme.colorScheme;
+    final glassMode = LiquidGlassSurface.resolveModeOf(
+      context,
+      variant: LiquidGlassVariant.capsule,
+    );
+    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
+    final pillRadius = BorderRadius.circular(kGlassPillHeight / 2);
 
-    final Color baseFill = glassPillSurfaceColor(theme.brightness);
-    final Color hoverFill = item.destructive
-        ? (isDark
-            ? Color.alphaBlend(
-                scheme.error.withValues(alpha: 0.28),
-                const Color(0xFF1F232C),
+    final Color? hoverTintOverlay = !hovered
+        ? null
+        : (item.destructive
+            ? scheme.error.withValues(
+                alpha: isDark ? 0.30 : (isGlass ? 0.16 : 0.14),
               )
-            : Color.alphaBlend(
-                scheme.error.withValues(alpha: 0.14),
-                Colors.white,
-              ))
-        : (isDark
-            ? Color.alphaBlend(
-                scheme.primary.withValues(alpha: 0.28),
-                const Color(0xFF1B2434),
-              )
-            : scheme.primaryContainer);
-    final Color borderColor = hovered
-        ? (item.destructive
-            ? scheme.error.withValues(alpha: 0.55)
-            : scheme.primary.withValues(alpha: 0.55))
-        : (isDark
-            ? Colors.white.withValues(alpha: 0.11)
-            : scheme.outline.withValues(alpha: 0.55));
+            : (isDark
+                ? scheme.primary.withValues(alpha: 0.30)
+                : (isGlass
+                    ? scheme.primary.withValues(alpha: 0.16)
+                    : scheme.primaryContainer.withValues(alpha: 0.88))));
 
-    final pillBody = KeyedSubtree(
-      key: pillItemKey,
-      child: Semantics(
-        container: true,
-        button: true,
-        excludeSemantics: true,
-        label: item.label,
-        onTap: onSemanticTap,
-        child: Container(
-          key: pillBoxKey,
-          height: kGlassPillHeight,
-          decoration: BoxDecoration(
-            color: hovered ? hoverFill : baseFill,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: borderColor, width: 1.0),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.11),
-                blurRadius: hovered ? 22 : 16,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: buildGlassPillContent(context, item, hovered: hovered),
-        ),
-      ),
+    final BoxDecoration? hoveredDecoration = !hovered
+        ? null
+        : (isGlass
+            ? BoxDecoration(
+                borderRadius: pillRadius,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.white.withValues(alpha: isDark ? 0.18 : 0.42),
+                    Colors.transparent,
+                  ],
+                ),
+                border: Border.all(
+                  color: item.destructive
+                      ? scheme.error.withValues(alpha: isDark ? 0.65 : 0.55)
+                      : (isDark
+                          ? Colors.white.withValues(alpha: 0.40)
+                          : scheme.primary.withValues(alpha: 0.45)),
+                  width: 1.1,
+                ),
+              )
+            : BoxDecoration(
+                borderRadius: pillRadius,
+                border: Border.all(
+                  color: item.destructive
+                      ? scheme.error.withValues(alpha: 0.72)
+                      : scheme.primary.withValues(alpha: 0.72),
+                  width: 1.25,
+                ),
+              ));
+
+    // 保留高度 52 dp 的内层 Container 承载内容与悬停高光边（使用 foregroundDecoration 避免
+    // 悬停切边框时引入布局内边距抖动），并在动画帧间复用以零重建子内容。
+    final pillContent = Container(
+      height: kGlassPillHeight,
+      foregroundDecoration: hoveredDecoration,
+      child: buildGlassPillContent(context, item, hovered: hovered),
     );
 
     final merged = Listenable.merge([
@@ -1655,17 +1722,43 @@ class _SpringGlassPill<T> extends StatelessWidget {
           selected: selected,
           handoffHidden: handoffHidden,
         );
+        // 入场淡入或退场重叠期间暂停实时 backdrop 采样，避开局部 Opacity saveLayer 隔离
+        // 与 BackdropGroup 同键重叠；停稳展开（alpha == 255 且已分离）后自动开启实时液态玻璃。
+        final backdropActive = !closing &&
+            ui.Color.getAlphaFromOpacity(opacity) == 255 &&
+            p >= 0.82;
 
         return Opacity(
           opacity: opacity,
           child: Transform.scale(
             scale: scale,
             alignment: Alignment.center,
-            child: child,
+            child: KeyedSubtree(
+              key: pillItemKey,
+              child: Semantics(
+                container: true,
+                button: true,
+                excludeSemantics: true,
+                label: item.label,
+                onTap: onSemanticTap,
+                child: SizedBox(
+                  key: pillBoxKey,
+                  height: kGlassPillHeight,
+                  child: LiquidGlassSurface(
+                    variant: LiquidGlassVariant.capsule,
+                    borderRadius: pillRadius,
+                    grouped: true,
+                    backdropEnabled: backdropActive,
+                    tintOverlay: hoverTintOverlay,
+                    child: child!,
+                  ),
+                ),
+              ),
+            ),
           ),
         );
       },
-      child: pillBody,
+      child: pillContent,
     );
   }
 }

@@ -18,6 +18,7 @@ import 'package:recess/core/models/full_week_course.dart';
 import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/motion/page_morph.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
+import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/data/providers/database_providers.dart';
@@ -613,13 +614,19 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
     final currentRadius = widget.route._liveGeometry.currentRadius;
     final bandHeight = widget.route._liveGeometry.bandHeight;
     final timeText = widget.route.timeText;
+    final detailTokens = LiquidGlassSurface.resolveTokensOf(
+      context,
+      variant: LiquidGlassVariant.thickDetail,
+    );
+    final morphBg =
+        detailTokens.resolveMorphBackground(theme.scaffoldBackgroundColor);
 
     PageMorphCoordinator.stage(
       path: '/course/edit',
       spec: PageMorphSpec(
         origin: PageMorphAnchor(
           rect: currentRect,
-          backgroundColor: theme.colorScheme.surface,
+          backgroundColor: morphBg,
           borderRadius: currentRadius,
           centerContent: false,
           contentBuilder: (_) => _DetailMorphHeaderPreview(
@@ -742,6 +749,10 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
               rawDragY: isClosing ? 0.0 : _dragController.value,
               screenHeight: media.size.height,
             );
+            // 仅在卡片不处于整卡半透明层（overallOpacity < 1）且玻璃面板已开始升起时开启实时背景模糊，
+            // 避开 OpacityLayer saveLayer 隔离 BackdropFilter。
+            final glassBackdropActive =
+                visuals.overallOpacity >= 0.999 && visuals.panelProgress > 0.01;
 
             return Stack(
               fit: StackFit.expand,
@@ -782,7 +793,6 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
                       dragScale: drag.scale,
                       visuals: visuals,
                       courseColor: color,
-                      surfaceColor: theme.colorScheme.surface,
                       isDark: theme.brightness == Brightness.dark,
                       liveGeometry: widget.route._liveGeometry,
                       narrow: narrowPreview != null &&
@@ -796,6 +806,18 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
                               ),
                             )
                           : null,
+                      glassPanel: IgnorePointer(
+                        child: LiquidGlassSurface(
+                          variant: LiquidGlassVariant.thickDetail,
+                          borderRadius: BorderRadius.vertical(
+                            bottom: Radius.circular(visuals.radius),
+                          ),
+                          showShadow: false,
+                          showSpecularRim: true,
+                          backdropEnabled: glassBackdropActive,
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
                       header: Opacity(
                         opacity: visuals.detailContentOpacity,
                         child: headerWidget,
@@ -951,12 +973,43 @@ class _CourseDetailFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final glassMode = LiquidGlassSurface.resolveModeOf(
+      context,
+      variant: LiquidGlassVariant.thickDetail,
+    );
+    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
+    final isDark = theme.brightness == Brightness.dark;
+    final dividerColor = isGlass
+        ? (isDark
+            ? Colors.white.withValues(alpha: 0.10)
+            : const Color(0xFF0F172A).withValues(alpha: 0.08))
+        : theme.colorScheme.outlineVariant.withValues(alpha: 0.65);
     final pillShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(23),
     );
-    return ColoredBox(
+    final outlinedStyle = OutlinedButton.styleFrom(
+      shape: pillShape,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      backgroundColor: isGlass
+          ? (isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.white.withValues(alpha: 0.50))
+          : null,
+      side: isGlass
+          ? BorderSide(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.22)
+                  : theme.colorScheme.outline.withValues(alpha: 0.45),
+            )
+          : null,
+    );
+    return DecoratedBox(
       key: const Key('course-detail-footer'),
-      color: theme.colorScheme.surface,
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: dividerColor, width: 0.75),
+        ),
+      ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
         child: Column(
@@ -1002,16 +1055,12 @@ class _CourseDetailFooter extends StatelessWidget {
                       ? _DeleteFullWeekButton(
                           route: route,
                           course: course as FullWeekCourse,
-                          shape: pillShape,
+                          style: outlinedStyle,
                         )
                       : TactilePress(
                           pressedScale: 0.97,
                           child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              shape: pillShape,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                            ),
+                            style: outlinedStyle,
                             onPressed: onCopy,
                             icon: const Icon(Icons.copy_outlined, size: 18),
                             label: const FittedBox(
@@ -1033,12 +1082,12 @@ class _CourseDetailFooter extends StatelessWidget {
 class _DeleteFullWeekButton extends ConsumerStatefulWidget {
   final _CourseDetailRoute route;
   final FullWeekCourse course;
-  final OutlinedBorder shape;
+  final ButtonStyle style;
 
   const _DeleteFullWeekButton({
     required this.route,
     required this.course,
-    required this.shape,
+    required this.style,
   });
 
   @override
@@ -1080,10 +1129,7 @@ class _DeleteFullWeekButtonState extends ConsumerState<_DeleteFullWeekButton> {
     return TactilePress(
       pressedScale: 0.97,
       child: OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          shape: widget.shape,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-        ),
+        style: widget.style,
         onPressed: _handleDelete,
         icon: const Icon(Icons.delete_outline, size: 18),
         label: const FittedBox(
@@ -1095,7 +1141,7 @@ class _DeleteFullWeekButtonState extends ConsumerState<_DeleteFullWeekButton> {
   }
 }
 
-enum _DetailCardSlot { narrow, header, body, footer, snackOverlay }
+enum _DetailCardSlot { narrow, glassPanel, header, body, footer, snackOverlay }
 
 /// 把 [_CourseDetailCardBox] 按其自算出的布局矩形放到屏幕对应位置，
 /// 并在整体缩放阶段（下拉微缩、无来源 0.96->1、原卡消失 1->0.92）绕卡片中心做真正等比缩放，
@@ -1206,10 +1252,10 @@ class _CourseDetailCardBox
   final double dragScale;
   final CourseDetailMorphVisuals visuals;
   final Color courseColor;
-  final Color surfaceColor;
   final bool isDark;
   final _DetailLiveGeometry liveGeometry;
   final Widget? narrow;
+  final Widget glassPanel;
   final Widget header;
   final Widget body;
   final Widget footer;
@@ -1228,10 +1274,10 @@ class _CourseDetailCardBox
     required this.dragScale,
     required this.visuals,
     required this.courseColor,
-    required this.surfaceColor,
     required this.isDark,
     required this.liveGeometry,
     required this.narrow,
+    required this.glassPanel,
     required this.header,
     required this.body,
     required this.footer,
@@ -1244,6 +1290,7 @@ class _CourseDetailCardBox
   @override
   Widget? childForSlot(_DetailCardSlot slot) => switch (slot) {
         _DetailCardSlot.narrow => narrow,
+        _DetailCardSlot.glassPanel => glassPanel,
         _DetailCardSlot.header => header,
         _DetailCardSlot.body => body,
         _DetailCardSlot.footer => footer,
@@ -1264,7 +1311,6 @@ class _CourseDetailCardBox
       dragScale: dragScale,
       visuals: visuals,
       courseColor: courseColor,
-      surfaceColor: surfaceColor,
       isDark: isDark,
       liveGeometry: liveGeometry,
     );
@@ -1287,7 +1333,6 @@ class _CourseDetailCardBox
       ..dragScale = dragScale
       ..visuals = visuals
       ..courseColor = courseColor
-      ..surfaceColor = surfaceColor
       ..isDark = isDark
       ..liveGeometry = liveGeometry;
   }
@@ -1307,7 +1352,6 @@ class _RenderCourseDetailCardBox extends RenderBox
     required double dragScale,
     required CourseDetailMorphVisuals visuals,
     required Color courseColor,
-    required Color surfaceColor,
     required bool isDark,
     required _DetailLiveGeometry liveGeometry,
   })  : _screenSize = screenSize,
@@ -1321,7 +1365,6 @@ class _RenderCourseDetailCardBox extends RenderBox
         _dragScale = dragScale,
         _visuals = visuals,
         _courseColor = courseColor,
-        _surfaceColor = surfaceColor,
         _isDark = isDark,
         _liveGeometry = liveGeometry;
 
@@ -1336,7 +1379,6 @@ class _RenderCourseDetailCardBox extends RenderBox
   double _dragScale;
   CourseDetailMorphVisuals _visuals;
   Color _courseColor;
-  Color _surfaceColor;
   bool _isDark;
   _DetailLiveGeometry _liveGeometry;
 
@@ -1398,22 +1440,21 @@ class _RenderCourseDetailCardBox extends RenderBox
     if (_visuals == v) return;
     final oldComposited = _visuals.overallOpacity < 0.999;
     final newComposited = v.overallOpacity < 0.999;
+    final panelChanged = _visuals.panelProgress != v.panelProgress;
     _visuals = v;
     if (oldComposited != newComposited) {
       markNeedsCompositingBitsUpdate();
     }
-    markNeedsPaint();
+    if (panelChanged) {
+      markNeedsLayout();
+    } else {
+      markNeedsPaint();
+    }
   }
 
   set courseColor(Color v) {
     if (_courseColor == v) return;
     _courseColor = v;
-    markNeedsPaint();
-  }
-
-  set surfaceColor(Color v) {
-    if (_surfaceColor == v) return;
-    _surfaceColor = v;
     markNeedsPaint();
   }
 
@@ -1603,6 +1644,22 @@ class _RenderCourseDetailCardBox extends RenderBox
     (footer.parentData! as BoxParentData).offset =
         Offset(0, safeHeight - _footerHeight);
 
+    final glassPanel = childForSlot(_DetailCardSlot.glassPanel);
+    if (glassPanel != null) {
+      final panelTop = _visuals.panelProgress >= 0.999
+          ? _bandHeight
+          : ui.lerpDouble(size.height, _bandHeight, _visuals.panelProgress)!;
+      final panelHeight = math.max(0.0, size.height - panelTop);
+      glassPanel.layout(
+        BoxConstraints.tightFor(
+          width: size.width,
+          height: panelHeight,
+        ),
+        parentUsesSize: false,
+      );
+      (glassPanel.parentData! as BoxParentData).offset = Offset(0, panelTop);
+    }
+
     if (narrow != null) {
       final originSize = _originRect?.size ?? Size(safeWidth, safeHeight);
       narrow.layout(
@@ -1655,11 +1712,18 @@ class _RenderCourseDetailCardBox extends RenderBox
         final panelTop = _visuals.panelProgress >= 0.999
             ? _bandHeight
             : ui.lerpDouble(size.height, _bandHeight, _visuals.panelProgress)!;
+        final panelHeight = math.max(0.0, size.height - panelTop);
 
-        // 变形未完全展开时用课程色铺底，避免白面拉起前出现空隙。
+        // 变形未完全展开时用课程色铺底色带及玻璃尚未升起区域，避免空隙且不干扰已升起的厚磨砂玻璃。
         if (_visuals.detailContentOpacity < 0.999 ||
             panelTop > _bandHeight + 0.5) {
-          context.canvas.drawRect(offset & size, Paint()..color = _courseColor);
+          final coverHeight = math.min(size.height, panelTop + 0.5);
+          if (coverHeight > 0.5) {
+            context.canvas.drawRect(
+              Rect.fromLTWH(offset.dx, offset.dy, size.width, coverHeight),
+              Paint()..color = _courseColor,
+            );
+          }
         }
 
         final narrow = childForSlot(_DetailCardSlot.narrow);
@@ -1670,17 +1734,12 @@ class _RenderCourseDetailCardBox extends RenderBox
           );
         }
 
-        // 白色/表面色内容面从色带下方升起，完整覆盖色带以下区域。
-        final panelHeight = math.max(0.0, size.height - panelTop) + 1.0;
-        if (panelHeight > 0.5) {
-          context.canvas.drawRect(
-            Rect.fromLTWH(
-              offset.dx,
-              offset.dy + panelTop,
-              size.width,
-              panelHeight,
-            ),
-            Paint()..color = _surfaceColor,
+        // 厚磨砂液态玻璃正文面（thickDetail）从色带下方升起，完整覆盖正文与底栏区域。
+        final glassPanel = childForSlot(_DetailCardSlot.glassPanel);
+        if (glassPanel != null && panelHeight > 0.5) {
+          context.paintChild(
+            glassPanel,
+            offset + (glassPanel.parentData! as BoxParentData).offset,
           );
         }
 

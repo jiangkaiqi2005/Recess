@@ -8,6 +8,7 @@ import 'package:recess/core/models/semester.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/current_time_line_provider.dart';
 import 'package:recess/features/settings/domain/section_time.dart';
 
 void main() {
@@ -183,7 +184,7 @@ void main() {
     });
   });
 
-  testWidgets('当前周上课时段内周视图展示当前时间线和正在上课标记，非当前周不展示', (tester) async {
+  testWidgets('默认关闭当前时刻细线但保留正在上课标记；仅开启课表页开关时在当前周展示', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final now = DateTime(2026, 9, 7, 8, 25); // 周一 08:25，第1-2节进行中
     final semester = Semester(
@@ -202,16 +203,21 @@ void main() {
       weeks: [1, 2],
     );
 
-    Widget buildWeek(int week) => ProviderScope(
-          overrides: [
-            activeSemesterProvider.overrideWith((ref) async => semester),
-            scheduleCoursesProvider.overrideWith(
-              (ref) => Stream.value(const [course]),
-            ),
-            scheduleFullWeekCoursesProvider.overrideWith(
-              (ref) => Stream.value(const []),
-            ),
-          ],
+    final container = ProviderContainer(
+      overrides: [
+        activeSemesterProvider.overrideWith((ref) async => semester),
+        scheduleCoursesProvider.overrideWith(
+          (ref) => Stream.value(const [course]),
+        ),
+        scheduleFullWeekCoursesProvider.overrideWith(
+          (ref) => Stream.value(const []),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    Widget buildWeek(int week) => UncontrolledProviderScope(
+          container: container,
           child: MaterialApp(
             home: Scaffold(
               body: WeekView(selectedWeek: week, now: () => now),
@@ -219,7 +225,24 @@ void main() {
           ),
         );
 
+    // 默认关闭：当前周不渲染当前时刻细线，但正在上课标记保持展示。
     await tester.pumpWidget(buildWeek(1));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+    expect(find.byKey(const ValueKey('course-ongoing-c1')), findsOneWidget);
+
+    // 仅开启今日页当前时刻线：整周视图仍保持隐藏。
+    await container
+        .read(currentTimeLineSettingsProvider.notifier)
+        .setShowInDayView(true);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+    expect(find.byKey(const ValueKey('course-ongoing-c1')), findsOneWidget);
+
+    // 开启课表页当前时刻线：当前周展示当前时刻细线，非当前周仍不展示。
+    await container
+        .read(currentTimeLineSettingsProvider.notifier)
+        .setShowInWeekView(true);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
     expect(find.byKey(const ValueKey('course-ongoing-c1')), findsOneWidget);

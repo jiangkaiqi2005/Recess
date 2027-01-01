@@ -19,6 +19,7 @@ import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/current_time_line_provider.dart';
 import 'package:recess/features/settings/domain/section_time.dart';
 
 void main() {
@@ -438,7 +439,7 @@ void main() {
       return container;
     }
 
-    testWidgets('宽版卡片内容、今天三态标签（已结束降饱和）、当前时间线时刻文字、点击长成详情与长按浮起菜单',
+    testWidgets('宽版卡片内容、今天三态标签（已结束降饱和）、默认隐藏当前时刻线、点击长成详情与长按浮起菜单',
         (tester) async {
       // 固定时刻 10:20（第 3 节 10:00-10:45 进行中）：
       // c_done: 第 1-2 节 (08:00-09:40) 已结束
@@ -531,9 +532,10 @@ void main() {
       // 非今天列（周四）不显示状态标签。
       expect(find.byKey(const ValueKey('course-status-c_other')), findsNothing);
 
-      // 当前时间线左侧显示时刻文字 10:20。
-      expect(find.byKey(const Key('week-view-now-time-label')), findsOneWidget);
-      expect(find.text('10:20'), findsOneWidget);
+      // 默认关闭当前时刻细线，单日视图不渲染细线和时刻标签。
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+      expect(find.text('10:20'), findsNothing);
 
       // 点击宽卡片照常长成课程详情。
       await tester.tap(find.byKey(const ValueKey('course-wide-c_now')));
@@ -589,7 +591,10 @@ void main() {
 
       final pos = tester.state<ScrollableState>(scrollable).position;
       expect(pos.pixels, greaterThan(150.0));
-      expect(find.text('19:20'), findsOneWidget);
+      // 默认关闭当前时刻线时，自动滚动照常工作且不渲染当前时刻细线与时刻标签。
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+      expect(find.text('19:20'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -1271,7 +1276,8 @@ void main() {
 
       expect(find.text('今天'), findsOneWidget);
       expect(find.text('9月23日 · 第 3 周'), findsOneWidget);
-      expect(find.text('19:20'), findsOneWidget);
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.text('19:20'), findsNothing);
 
       final scrollFinder = find.byKey(const Key('week-view-vertical-scroll'));
       final scrollable = find.descendant(
@@ -1492,6 +1498,148 @@ void main() {
         tester.getTopLeft(find.byKey(const Key('schedule-week-menu'))),
         titlePosBefore,
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('当前时刻细线按整周与单日视图独立开关显隐，且关闭时保留正在上课标记与紧凑星期条',
+        (tester) async {
+      const courses = [
+        Course(
+          id: 'c_now',
+          semesterId: 'sem',
+          name: '计算机网络',
+          dayOfWeek: 3,
+          startSection: 3,
+          endSection: 4,
+          weeks: [3],
+          location: 'DS3304',
+        ),
+      ];
+      final progress = ValueNotifier<double>(0.0);
+      addTearDown(progress.dispose);
+      final container = await pumpSchedule(
+        tester,
+        courses: courses,
+        indicatorProgress: progress,
+      );
+      final notifier =
+          container.read(currentTimeLineSettingsProvider.notifier);
+
+      // 1. 默认 (false, false)：整周与单日均不显示当前时刻细线，但正在上课标记与紧凑星期条完整保留。
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+      expect(find.byKey(const ValueKey('course-ongoing-c_now')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('schedule-dock-today')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+      expect(find.byKey(const ValueKey('course-status-c_now')), findsOneWidget);
+      expect(find.text('进行中'), findsOneWidget);
+      // 单日星期条继续沿用原有 CustomPaint 紧凑指示条，未改放放大底色胶囊。
+      final headerIndicator = find.byKey(
+        const Key('week-view-day-header-indicator'),
+      );
+      expect(headerIndicator, findsOneWidget);
+      expect(tester.widget<CustomPaint>(headerIndicator).painter, isNotNull);
+
+      await tester.tap(find.byKey(const Key('schedule-dock-schedule')));
+      await tester.pumpAndSettle();
+
+      // 2. 仅开启课表页 (true, false)：整周显示，放大到单日平滑淡出并卸载。
+      await notifier.setShowInWeekView(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('schedule-dock-today')));
+      var sampledWeekFadeOut = false;
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (progress.value > 0.02 && progress.value < 0.34) {
+          final fade = tester.widget<FadeTransition>(
+            find.descendant(
+              of: find.byKey(const Key('week-view-now-indicator')),
+              matching: find.byType(FadeTransition),
+            ),
+          );
+          expect(fade.opacity.value, inExclusiveRange(0.0, 1.0));
+          sampledWeekFadeOut = true;
+          break;
+        }
+      }
+      expect(sampledWeekFadeOut, isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('schedule-dock-schedule')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
+
+      // 3. 仅开启今日页 (false, true)：整周隐藏，放大到今日平滑淡入横贯细线与 10:20 时刻标签，切非今天隐藏。
+      await notifier.setShowInWeekView(false);
+      await notifier.setShowInDayView(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('schedule-dock-today')));
+      var sampledDayFadeIn = false;
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (progress.value > 0.46 && progress.value < 0.84) {
+          final fade = tester.widget<FadeTransition>(
+            find.descendant(
+              of: find.byKey(const Key('week-view-now-indicator')),
+              matching: find.byType(FadeTransition),
+            ),
+          );
+          expect(fade.opacity.value, inExclusiveRange(0.0, 1.0));
+          sampledDayFadeIn = true;
+          break;
+        }
+      }
+      expect(sampledDayFadeIn, isTrue);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsOneWidget);
+      expect(find.text('10:20'), findsOneWidget);
+      // 验证横贯全列的细线真实有宽度（避免在 Stack 宽松约束下坍缩为 0 宽）。
+      final lineBoxes = find.descendant(
+        of: find.byKey(const Key('week-view-now-indicator')),
+        matching: find.byType(DecoratedBox),
+      );
+      final hasVisibleHorizontalLine = lineBoxes.evaluate().any((element) {
+        final size = element.size ?? Size.zero;
+        return size.width > 150.0 && size.height > 0.5 && size.height < 4.0;
+      });
+      expect(hasVisibleHorizontalLine, isTrue);
+
+      // 切到本周周五（非今天且与周三距离 >= 2 列）：不显示当前时刻标签。
+      await tester.tap(find.byKey(const ValueKey('week-day-header-5')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+
+      // 缩回整周视图：再次完全隐藏。
+      await tester.tap(find.byKey(const Key('schedule-dock-schedule')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+
+      // 4. 两项同时开启 (true, true)：整周、缩放中途与今日单日均连续呈现。
+      await notifier.setShowInWeekView(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('schedule-dock-today')));
+      await tester.pump(const Duration(milliseconds: 64));
+      expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
+      expect(find.byKey(const Key('week-view-now-time-label')), findsOneWidget);
+      expect(find.text('10:20'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
