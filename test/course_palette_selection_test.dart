@@ -384,7 +384,7 @@ void main() {
       );
       final container = ProviderContainer(
         overrides: [
-          activeSemesterProvider.overrideWith((ref) async => semester),
+          activeSemesterProvider.overrideWith((ref) => Stream.value(semester)),
           scheduleCoursesProvider.overrideWith(
             (ref) => Stream.value(const [course]),
           ),
@@ -453,7 +453,7 @@ void main() {
       );
       final container = ProviderContainer(
         overrides: [
-          activeSemesterProvider.overrideWith((ref) async => semester),
+          activeSemesterProvider.overrideWith((ref) => Stream.value(semester)),
           scheduleCoursesProvider.overrideWith(
             (ref) => Stream.value(const [course]),
           ),

@@ -355,7 +355,11 @@ END:VCALENDAR''';
         await tester.tap(find.widgetWithText(FilledButton, '替换'));
         await Future<void>.delayed(const Duration(milliseconds: 30));
         await tester.pumpAndSettle();
-        expect(find.textContaining('学期设置已改变'), findsOneWidget);
+        expect(find.text('学期设置已改变，请重新抓取并预览'), findsOneWidget);
+        expect(
+          find.textContaining('导入失败：Bad state: 学期设置已改变'),
+          findsOneWidget,
+        );
         expect(
           (await container
               .read(courseRepositoryProvider)

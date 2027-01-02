@@ -125,7 +125,7 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          activeSemesterProvider.overrideWith((ref) async => semester),
+          activeSemesterProvider.overrideWith((ref) => Stream.value(semester)),
           scheduleCoursesProvider.overrideWith(
             (ref) => Stream.value(const [bottom, top]),
           ),
@@ -638,7 +638,7 @@ void main() {
       final courses = buildThirtyCourses(semester.id);
       final container = ProviderContainer(
         overrides: [
-          activeSemesterProvider.overrideWith((ref) async => semester),
+          activeSemesterProvider.overrideWith((ref) => Stream.value(semester)),
           selectedWeekProvider.overrideWith(
             (ref) => SelectedWeekNotifier(ref, now: () => fixedNow),
           ),

@@ -22,7 +22,6 @@ import 'package:recess/features/schedule/domain/week_ruler_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_bottom_bar.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
-import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 
 void main() {
@@ -1102,7 +1101,7 @@ void main() {
       tester.element(find.byType(ScheduleScreen)),
     );
     await tester.runAsync(() async {
-      await container.read(semesterMutationsProvider).save(
+      await container.read(semesterRepositoryProvider).upsert(
         Semester(
           id: 'new-semester',
           name: '新学期',
@@ -1111,8 +1110,17 @@ void main() {
         ),
         activate: true,
       );
-      await container.read(activeSemesterProvider.future);
     });
+    for (var i = 0;
+        i < 40 &&
+            container.read(activeSemesterProvider).valueOrNull?.id !=
+                'new-semester';
+        i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
 
     final pageView = tester.widget<PageView>(find.byType(PageView));

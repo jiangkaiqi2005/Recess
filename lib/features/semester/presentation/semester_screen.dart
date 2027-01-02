@@ -10,8 +10,8 @@ import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/fluid_bottom_sheet.dart';
 import 'package:recess/core/widgets/load_failed_view.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
+import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/semester/application/semester_form_provider.dart';
-import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 
 class SemesterScreen extends ConsumerWidget {
@@ -358,8 +358,9 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
-                  onPressed: () => _submit(() => ref.read(semesterMutationsProvider)
-                      .save(widget.initial!, activate: true)),
+                  onPressed: () => _submit(() => ref
+                      .read(semesterRepositoryProvider)
+                      .setActive(widget.initial!.id)),
                   child: const Text('设为当前学期'),
                 ),
               ),

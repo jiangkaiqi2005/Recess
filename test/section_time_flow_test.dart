@@ -51,7 +51,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final container = ProviderContainer(
       overrides: [
-        activeSemesterProvider.overrideWith((ref) async => semester),
+        activeSemesterProvider.overrideWith((ref) => Stream.value(semester)),
         scheduleFullWeekCoursesProvider.overrideWith(
           (ref) => Stream.value(const []),
         ),

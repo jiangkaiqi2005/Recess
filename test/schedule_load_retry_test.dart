@@ -130,12 +130,14 @@ void main() {
     await pumpSchedule(
       tester,
       overrides: [
-        activeSemesterProvider.overrideWith((ref) async {
+        activeSemesterProvider.overrideWith((ref) {
           activeCalls++;
           if (activeCalls == 1) {
-            throw Exception('forced active semester failure');
+            return Stream<Semester?>.error(
+              Exception('forced active semester failure'),
+            );
           }
-          return ref.watch(semesterRepositoryProvider).getActiveSemester();
+          return ref.watch(semesterRepositoryProvider).watchActiveSemester();
         }),
       ],
     );

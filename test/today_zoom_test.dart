@@ -17,10 +17,11 @@ import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/today_zoom_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
-import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/domain/section_time.dart';
+
+import 'support/provider_wait.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -1124,10 +1125,18 @@ void main() {
       // 切换到新学期（与旧学期同处第 3 周 / 同页索引 pageIndex = 2）。
       await tester.runAsync(() async {
         await container
-            .read(semesterMutationsProvider)
-            .save(sem2, activate: true);
-        await container.read(activeSemesterProvider.future);
-        await container.read(scheduleCoursesProvider.future);
+            .read(semesterRepositoryProvider)
+            .upsert(sem2, activate: true);
+        await waitForAsyncData(
+          container,
+          activeSemesterProvider,
+          (s) => s?.id == sem2.id,
+        );
+        await waitForAsyncData(
+          container,
+          scheduleCoursesProvider,
+          (list) => list.any((c) => c.id == 'c_sem2'),
+        );
       });
       await tester.pumpAndSettle();
       expect(find.text('第 3 周'), findsOneWidget);
@@ -1161,7 +1170,7 @@ void main() {
 
       // 在单日态期间经生产路径将当前学期总周数缩短为 8 周。
       await tester.runAsync(() async {
-        await container.read(semesterMutationsProvider).save(
+        await container.read(semesterRepositoryProvider).upsert(
               Semester(
                 id: 'sem',
                 name: '测试学期',
@@ -1169,8 +1178,17 @@ void main() {
                 totalWeeks: 8,
               ),
             );
-        await container.read(activeSemesterProvider.future);
       });
+      for (var i = 0;
+          i < 40 &&
+              container.read(activeSemesterProvider).valueOrNull?.totalWeeks !=
+                  8;
+          i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+      }
       await tester.pump();
       await tester.pumpAndSettle();
 

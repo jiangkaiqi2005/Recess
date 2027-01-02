@@ -11,9 +11,10 @@ import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/week_ruler_math.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
-import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/semester/presentation/semester_screen.dart';
+
+import 'support/provider_wait.dart';
 
 void main() {
   final today = DateTime(2026, 10, 22);
@@ -161,8 +162,13 @@ void main() {
       await viewNinthWeek(tester);
       await openManagement(tester);
       await container
-          .read(semesterMutationsProvider)
-          .save(target, activate: true);
+          .read(semesterRepositoryProvider)
+          .upsert(target, activate: true);
+      await waitForAsyncData(
+        container,
+        activeSemesterProvider,
+        (s) => s?.id == target.id,
+      );
       await returnToSchedule(tester);
       expect(find.text('第 5 周'), findsOneWidget);
       final active =
@@ -186,8 +192,13 @@ void main() {
       await viewNinthWeek(tester);
       await openManagement(tester);
       await container
-          .read(semesterMutationsProvider)
-          .save(target, activate: true);
+          .read(semesterRepositoryProvider)
+          .upsert(target, activate: true);
+      await waitForAsyncData(
+        container,
+        activeSemesterProvider,
+        (s) => s?.id == target.id,
+      );
       await returnToSchedule(tester);
       expect(find.text('第 4 周'), findsOneWidget);
       final active =
@@ -253,8 +264,8 @@ void main() {
       final active =
           await container.read(semesterRepositoryProvider).getActiveSemester();
       await container
-          .read(semesterMutationsProvider)
-          .save(active!, activate: true);
+          .read(semesterRepositoryProvider)
+          .upsert(active!, activate: true);
       await returnToSchedule(tester);
       expect(find.text('第 9 周'), findsOneWidget);
     expect(find.text('回本周'), findsOneWidget);

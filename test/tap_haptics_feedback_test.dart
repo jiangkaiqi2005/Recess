@@ -172,7 +172,7 @@ void main() {
     final updateController = _FakeAppUpdateController(repository);
     final container = ProviderContainer(
       overrides: [
-        activeSemesterProvider.overrideWith((ref) async => semester),
+        activeSemesterProvider.overrideWith((ref) => Stream.value(semester)),
         scheduleCoursesProvider.overrideWith(
           (ref) => Stream.value(const [course]),
         ),

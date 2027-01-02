@@ -11,19 +11,21 @@ import 'package:recess/data/repositories/semester_repository.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/semester/presentation/semester_screen.dart';
 
-/// 首次 getSemesters 抛错的学期仓库，用于构造「第一次失败、第二次成功」。
+/// 首次 watchSemesters 失败的学期仓库，用于构造「第一次失败、第二次成功」。
 class _FlakySemesterRepository extends SemesterRepository {
   _FlakySemesterRepository(super.database);
 
   bool _failedOnce = false;
 
   @override
-  Future<List<Semester>> getSemesters() async {
+  Stream<List<Semester>> watchSemesters() {
     if (!_failedOnce) {
       _failedOnce = true;
-      throw StateError('forced semester list failure');
+      return Stream<List<Semester>>.error(
+        StateError('forced semester list failure'),
+      );
     }
-    return super.getSemesters();
+    return super.watchSemesters();
   }
 }
 
@@ -88,12 +90,14 @@ void main() {
     await openSemesters(
       tester,
       overrides: [
-        activeSemesterProvider.overrideWith((ref) async {
+        activeSemesterProvider.overrideWith((ref) {
           activeCalls++;
           if (activeCalls == 1) {
-            throw Exception('forced active semester failure');
+            return Stream<Semester?>.error(
+              Exception('forced active semester failure'),
+            );
           }
-          return ref.watch(semesterRepositoryProvider).getActiveSemester();
+          return ref.watch(semesterRepositoryProvider).watchActiveSemester();
         }),
       ],
     );

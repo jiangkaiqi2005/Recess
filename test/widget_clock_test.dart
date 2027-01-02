@@ -11,11 +11,11 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/semester.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
-import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
 
+import 'support/provider_wait.dart';
 import 'support/widget_sync.dart';
 
 void main() {
@@ -208,9 +208,19 @@ void main() {
     await service.updateWidget();
     expect(occurrences().single['start'], '2026-09-17T08:30');
 
-    await container.read(semesterMutationsProvider).save(
+    await container.read(semesterRepositoryProvider).upsert(
       semester.copyWith(id: 'another'),
       activate: true,
+    );
+    await waitForAsyncData(
+      container,
+      activeSemesterProvider,
+      (s) => s?.id == 'another',
+    );
+    await waitForAsyncData(
+      container,
+      scheduleCoursesProvider,
+      (list) => list.isEmpty,
     );
     await service.updateWidget();
     expect(occurrences(), isEmpty);

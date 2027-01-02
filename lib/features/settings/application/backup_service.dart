@@ -7,23 +7,14 @@ import 'package:share_plus/share_plus.dart';
 
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/backup_repository.dart';
-import 'package:recess/features/semester/application/semester_providers.dart';
 
-/// 备份应用入口：导出文件交给系统分享，恢复完整提交后刷新课表状态。
+/// 备份应用入口：导出文件交给系统分享，恢复完整提交后由数据库流自动驱动界面刷新。
 class BackupService {
   final Ref _ref;
   BackupService(this._ref);
 
-  Future<RestoreResult> restore(BackupFile backup) async {
-    final result = await _ref
-        .read(backupRepositoryProvider)
-        .restoreBackup(backup);
-    // 应用级监听继续负责小组件和提醒，页面无需维护缓存清单。
-    _ref.invalidate(activeSemesterProvider);
-    _ref.invalidate(scheduleCoursesProvider);
-    _ref.invalidate(semestersProvider);
-    return result;
-  }
+  Future<RestoreResult> restore(BackupFile backup) =>
+      _ref.read(backupRepositoryProvider).restoreBackup(backup);
 
   /// 导出全部数据并弹出系统分享面板。返回分享的结果。
   Future<ShareResult> exportToJson() async {

@@ -17,6 +17,7 @@ import 'package:recess/core/widgets/glass_pill_menu.dart';
 import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
+import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/schedule/domain/today_zoom_math.dart';
@@ -28,7 +29,6 @@ import 'package:recess/features/schedule/presentation/schedule_bottom_bar.dart';
 import 'package:recess/features/schedule/presentation/schedule_zoom_controller.dart';
 import 'package:recess/features/schedule/presentation/week_ruler_overlay.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
-import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
@@ -799,8 +799,8 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     if (semester == null) return;
     try {
       await ref
-          .read(semesterMutationsProvider)
-          .save(semester.copyWith(currentWeekOverride: week));
+          .read(semesterRepositoryProvider)
+          .upsert(semester.copyWith(currentWeekOverride: week));
     } catch (e) {
       AppHaptics.error();
       if (mounted) showMessage(context, '保存失败：$e');

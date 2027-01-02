@@ -16,6 +16,8 @@ import 'package:recess/data/repositories/semester_repository.dart';
 import 'package:recess/features/semester/application/semester_form_provider.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 
+import 'support/provider_wait.dart';
+
 void main() {
   test('首次直接读取学期列表包含默认激活学期', () async {
     final database = db.AppDatabase(NativeDatabase.memory());
@@ -187,17 +189,60 @@ void main() {
     final form = container.read(semesterFormProvider.notifier)
       ..init(original.copyWith(id: '', name: '新学期'));
     final id = await form.save(activate: true);
-    expect((await container.read(activeSemesterProvider.future))?.id, id);
     expect(
-      (await container.read(semestersProvider.future)).map((s) => s.name),
+      (await waitForAsyncData(
+        container,
+        activeSemesterProvider,
+        (s) => s?.id == id,
+      ))
+          ?.id,
+      id,
+    );
+    expect(
+      (await waitForAsyncData(
+        container,
+        semestersProvider,
+        (list) => list.length == 2 && list.first.id == id,
+      ))
+          .map((s) => s.name),
       ['新学期', '旧学期'],
     );
-    expect(await container.read(scheduleCoursesProvider.future), isEmpty);
-    await form.delete();
-    expect((await container.read(activeSemesterProvider.future))?.id, 's1');
-    expect((await container.read(semestersProvider.future)).single.name, '旧学期');
     expect(
-      (await container.read(scheduleCoursesProvider.future)).single.name,
+      await waitForAsyncData(
+        container,
+        scheduleCoursesProvider,
+        (list) => list.isEmpty,
+      ),
+      isEmpty,
+    );
+    await form.delete();
+    expect(
+      (await waitForAsyncData(
+        container,
+        activeSemesterProvider,
+        (s) => s?.id == 's1',
+      ))
+          ?.id,
+      's1',
+    );
+    expect(
+      (await waitForAsyncData(
+        container,
+        semestersProvider,
+        (list) => list.length == 1 && list.single.id == 's1',
+      ))
+          .single
+          .name,
+      '旧学期',
+    );
+    expect(
+      (await waitForAsyncData(
+        container,
+        scheduleCoursesProvider,
+        (list) => list.length == 1 && list.single.name == '旧课程',
+      ))
+          .single
+          .name,
       '旧课程',
     );
   });

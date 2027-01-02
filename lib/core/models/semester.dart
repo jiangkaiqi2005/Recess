@@ -32,4 +32,19 @@ class Semester {
       );
 
   static const _sentinel = Object();
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Semester &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          startDate == other.startDate &&
+          totalWeeks == other.totalWeeks &&
+          currentWeekOverride == other.currentWeekOverride;
+
+  @override
+  int get hashCode =>
+      Object.hash(id, name, startDate, totalWeeks, currentWeekOverride);
 }

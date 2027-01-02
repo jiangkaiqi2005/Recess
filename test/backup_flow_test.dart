@@ -27,6 +27,8 @@ import 'package:recess/features/settings/application/backup_service.dart';
 import 'package:recess/features/semester/presentation/semester_screen.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 
+import 'support/provider_wait.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late db.AppDatabase database;
@@ -273,10 +275,33 @@ void main() {
 
     expect(result.semesterCount, 1);
     expect(result.courseCount, 1);
-    expect((await container.read(activeSemesterProvider.future))?.name, '新学期');
-    expect((await container.read(semestersProvider.future)).single.name, '新学期');
     expect(
-      (await container.read(scheduleCoursesProvider.future)).single.name,
+      (await waitForAsyncData(
+        container,
+        activeSemesterProvider,
+        (s) => s?.name == '新学期',
+      ))
+          ?.name,
+      '新学期',
+    );
+    expect(
+      (await waitForAsyncData(
+        container,
+        semestersProvider,
+        (list) => list.length == 1 && list.single.name == '新学期',
+      ))
+          .single
+          .name,
+      '新学期',
+    );
+    expect(
+      (await waitForAsyncData(
+        container,
+        scheduleCoursesProvider,
+        (list) => list.length == 1 && list.single.name == '新课程',
+      ))
+          .single
+          .name,
       '新课程',
     );
   });

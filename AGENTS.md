@@ -40,7 +40,7 @@ Feature-first layering under `lib/`:
 
 ### Riverpod provider chain
 
-`data/providers/database_providers.dart` is the root: `appDatabaseProvider` (process-singleton `AppDatabase`, drift opened on a background isolate) → `courseRepositoryProvider` / `semesterRepositoryProvider` / `coursePlatformRepositoryProvider`. Feature providers in `features/*/application/` build on these. The schedule screen consumes `scheduleCoursesProvider` (a `StreamProvider` over `CourseRepository.watchCourses`) plus `activeSemesterProvider` (`FutureProvider`). State that survives rebuilds lives in Riverpod notifiers (e.g. `SelectedWeekNotifier`, `AppPreferencesNotifier`, `CourseEditSessionNotifier`). `ProviderScope` is set at the root in `main.dart`.
+`data/providers/database_providers.dart` is the root: `appDatabaseProvider` (process-singleton `AppDatabase`, drift opened on a background isolate) → `courseRepositoryProvider` / `semesterRepositoryProvider` / `coursePlatformRepositoryProvider`. Feature providers in `features/*/application/` build on these. The schedule screen consumes `scheduleCoursesProvider` (a `StreamProvider` over `CourseRepository.watchCourses`) plus `activeSemesterProvider` (a `StreamProvider` over `SemesterRepository.watchActiveSemester`). State that survives rebuilds lives in Riverpod notifiers (e.g. `SelectedWeekNotifier`, `AppPreferencesNotifier`, `CourseEditSessionNotifier`). `ProviderScope` is set at the root in `main.dart`.
 
 ### Domain vs. persistence split (important naming collision)
 

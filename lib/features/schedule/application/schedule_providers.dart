@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:recess/core/models/course.dart';
 import 'package:recess/core/models/full_week_course.dart';
+import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/utils/week_calculator.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
@@ -123,24 +124,42 @@ final selectedWeekProvider =
 });
 
 class SelectedWeekNotifier extends StateNotifier<int> {
-  bool _initialized = false;
+  final DateTime Function() _now;
+  String? _activeSemesterId;
+  bool _hasManualSelection = false;
 
-  SelectedWeekNotifier(Ref ref, {DateTime Function()? now}) : super(1) {
-    // 与课表共用查询。只在首次成功时定位，后续刷新不覆盖手动翻到的周。
+  SelectedWeekNotifier(Ref ref, {DateTime Function()? now})
+      : _now = now ?? DateTime.now,
+        super(1) {
+    // 与课表共用当前学期流：
+    // - 首次就绪（且此前未手动选周）或切换到不同当前学期时，定位到该学期的当前周；
+    // - 同一当前学期更新或重载时保留查看周，仅在总周数缩短时钳制到有效范围。
     ref.listen(activeSemesterProvider, (_, next) {
-      if (_initialized || next.isLoading) return;
+      if (next.isLoading) return;
       final semester = next.asData?.value;
       if (semester == null) return;
-      _initialized = true;
-      final computed = currentWeekOf(semester, (now ?? DateTime.now)());
-      state = clampWeek(computed, semester.totalWeeks);
+      _onActiveSemester(semester);
     }, fireImmediately: true);
+  }
+
+  void _onActiveSemester(Semester semester) {
+    final isFirstSemester = _activeSemesterId == null;
+    final switchedSemester =
+        !isFirstSemester && _activeSemesterId != semester.id;
+    _activeSemesterId = semester.id;
+
+    if (switchedSemester || (isFirstSemester && !_hasManualSelection)) {
+      final computed = currentWeekOf(semester, _now());
+      state = clampWeek(computed, semester.totalWeeks);
+    } else {
+      state = clampWeek(state, semester.totalWeeks);
+    }
   }
 
   /// 手动跳转到指定周（用户操作或小组件深链）。
   /// 周次会被钳制到 [1, totalWeeks] 范围内。
   void goTo(int week, {int totalWeeks = 999}) {
-    _initialized = true;
+    _hasManualSelection = true;
     state = clampWeek(week, totalWeeks);
   }
 }
