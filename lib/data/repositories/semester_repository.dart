@@ -66,12 +66,14 @@ class SemesterRepository {
       }
       inFlight = true;
       try {
-        while (!cancelled) {
+        while (!cancelled && !controller.isClosed) {
           needsRefresh = false;
           final T next;
           try {
             next = await read();
           } catch (error, stackTrace) {
+            // 错误已推向下游时清掉去重基线，防止后续恢复出与错误前相同的值被误抑制。
+            hasEmitted = false;
             if (!cancelled && !controller.isClosed) {
               controller.addError(error, stackTrace);
             }
@@ -100,8 +102,15 @@ class SemesterRepository {
             .tableUpdates(TableUpdateQuery.onTable(_db.semesters))
             .listen(
               (_) => unawaited(emitLatest()),
-              onDone: () {
+              onError: (Object error, StackTrace stackTrace) {
+                hasEmitted = false;
                 if (!cancelled && !controller.isClosed) {
+                  controller.addError(error, stackTrace);
+                }
+              },
+              onDone: () {
+                cancelled = true;
+                if (!controller.isClosed) {
                   unawaited(controller.close());
                 }
               },

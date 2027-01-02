@@ -31,6 +31,59 @@ class _CountingCourseRepository extends CourseRepository {
   }
 }
 
+class _CountingFullWeekCourseRepository extends FullWeekCourseRepository {
+  _CountingFullWeekCourseRepository(super.database);
+
+  final watchedSemesterIds = <String>[];
+
+  @override
+  Stream<List<FullWeekCourse>> watch(String semesterId) {
+    watchedSemesterIds.add(semesterId);
+    return super.watch(semesterId);
+  }
+}
+
+class _CountingSemesterRepository extends SemesterRepository {
+  _CountingSemesterRepository(super.database);
+
+  int watchSemestersCalls = 0;
+
+  @override
+  Stream<List<Semester>> watchSemesters() {
+    watchSemestersCalls++;
+    return super.watchSemesters();
+  }
+}
+
+class _FailOnceOnNextReadSemesterRepository extends SemesterRepository {
+  _FailOnceOnNextReadSemesterRepository(super.database);
+
+  bool failNext = false;
+
+  @override
+  Future<Semester?> getActiveSemester() async {
+    if (failNext) {
+      failNext = false;
+      throw StateError('transient active read failure');
+    }
+    return super.getActiveSemester();
+  }
+}
+
+Future<void> _waitUntil(
+  bool Function() condition, {
+  required String description,
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) {
+      fail('Timed out waiting for $description');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
 void main() {
   test('Semester 值相等与 hashCode 覆盖全部字段', () {
     final base = Semester(
@@ -70,18 +123,8 @@ void main() {
     final sub = repo.watchActiveSemester().listen(emissions.add);
     addTearDown(sub.cancel);
 
-    Future<void> waitForCount(int count) async {
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (emissions.length < count) {
-        if (DateTime.now().isAfter(deadline)) {
-          fail('Timed out waiting for $count emissions, got ${emissions.length}');
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-    }
-
     // 1. 首次订阅空库自动播种当前学期
-    await waitForCount(1);
+    await _waitUntil(() => emissions.length >= 1, description: 'initial seed');
     final seeded = emissions.single!;
     expect(seeded.name, '我的学期');
 
@@ -99,27 +142,82 @@ void main() {
 
     // 3. 切换当前学期推送新当前学期
     await repo.setActive('s2');
-    await waitForCount(2);
+    await _waitUntil(() => emissions.length >= 2, description: 'switch to s2');
     expect(emissions.last?.id, 's2');
     expect(emissions.last?.name, '非当前改名');
 
     // 4. 编辑当前学期字段推送更新后的对象
-    await repo.upsert(second.copyWith(name: '已激活改名', currentWeekOverride: 6));
-    await waitForCount(3);
-    expect(emissions.last?.name, '已激活改名');
+    await repo.upsert(second.copyWith(name: '当前学期改名', currentWeekOverride: 6));
+    await _waitUntil(() => emissions.length >= 3, description: 'edit active');
+    expect(emissions.last?.name, '当前学期改名');
     expect(emissions.last?.currentWeekOverride, 6);
 
     // 5. 删除当前学期后自动回退并推送剩余学期
     await repo.delete('s2');
-    await waitForCount(4);
+    await _waitUntil(() => emissions.length >= 4, description: 'delete fallback');
     expect(emissions.last?.id, seeded.id);
   });
 
-  test('watchSemesters 实时推送并保持当前学期置顶与开学日期倒序', () async {
+  test('watchActiveSemester 初始全部未启用时回退启用首个学期，错误后恢复同值不被去重吞掉', () async {
+    final database = db.AppDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    final repo = _FailOnceOnNextReadSemesterRepository(database);
+
+    // 插入两行均未启用的学期
+    final s1 = Semester(
+      id: 's1',
+      name: '首个学期',
+      startDate: DateTime(2026, 2, 23),
+      totalWeeks: 18,
+    );
+    final s2 = Semester(
+      id: 's2',
+      name: '次学期',
+      startDate: DateTime(2026, 9, 7),
+      totalWeeks: 18,
+    );
+    await repo.upsert(s1);
+    await repo.upsert(s2);
+
+    final values = <Semester?>[];
+    final errors = <Object>[];
+    final sub = repo.watchActiveSemester().listen(
+      values.add,
+      onError: errors.add,
+    );
+    addTearDown(sub.cancel);
+
+    // 1. 全未启用时回退启用首个学期 s1
+    await _waitUntil(() => values.length == 1, description: 'all-inactive fallback');
+    expect(values.single?.id, 's1');
+
+    // 2. 下一次表变更触发瞬时读取失败 -> 流向下游报错
+    repo.failNext = true;
+    await repo.upsert(s2.copyWith(name: '触发一次报错'));
+    await _waitUntil(() => errors.length == 1, description: 'transient error');
+    expect(errors.single, isA<StateError>());
+
+    // 3. 随后恢复并再次读出与报错前完全相同的 s1 -> 必须重新推送而非被去重吞掉
+    await repo.upsert(s2.copyWith(name: '触发恢复同值'));
+    await _waitUntil(() => values.length == 2, description: 'same-value recovery');
+    expect(values.last, equals(s1));
+  });
+
+  test('watchSemesters 空库只读不播种，实时反映新增/修改/切换/删除并按列表去重', () async {
     final database = db.AppDatabase(NativeDatabase.memory());
     addTearDown(database.close);
     final repo = SemesterRepository(database);
 
+    final latest = <List<Semester>>[];
+    final sub = repo.watchSemesters().listen(latest.add);
+    addTearDown(sub.cancel);
+
+    // 1. 空库首次订阅仅发出空列表且不主动播种
+    await _waitUntil(() => latest.isNotEmpty, description: 'initial empty list');
+    expect(latest.single, isEmpty);
+    expect(await repo.getSemesters(), isEmpty);
+
+    // 2. 订阅期间实时新增（含当前学期与非当前学期）
     final sOld = Semester(
       id: 'old',
       name: '2025 秋',
@@ -142,41 +240,51 @@ void main() {
     await repo.upsert(sMid);
     await repo.upsert(sNew);
 
-    final latest = <List<Semester>>[];
-    final sub = repo.watchSemesters().listen(latest.add);
-    addTearDown(sub.cancel);
-
-    Future<void> waitForIds(List<String> expected) async {
-      final deadline = DateTime.now().add(const Duration(seconds: 5));
-      while (latest.isEmpty ||
-          latest.last.map((s) => s.id).toList().join(',') !=
-              expected.join(',')) {
-        if (DateTime.now().isAfter(deadline)) {
-          fail(
-            'Expected order $expected, got ${latest.isEmpty ? 'none' : latest.last.map((s) => s.id).toList()}',
-          );
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-    }
-
     // 当前学期 old 置顶，其余按开学日期倒序 [new, mid]
-    await waitForIds(['old', 'new', 'mid']);
+    await _waitUntil(
+      () => latest.last.map((s) => s.id).join(',') == 'old,new,mid',
+      description: 'live insert order [old, new, mid]',
+    );
 
-    // 切换当前学期为 mid，列表原子重排为 [mid, new, old]
-    await repo.setActive('mid');
-    await waitForIds(['mid', 'new', 'old']);
+    // 3. 订阅期间实时修改名称与开学日期（mid 改成晚于 new，应触发重排 [old, mid, new]）
+    final midMoved = sMid.copyWith(
+      name: '2027 春',
+      startDate: DateTime(2027, 2, 22),
+    );
+    await repo.upsert(midMoved);
+    await _waitUntil(
+      () =>
+          latest.last.map((s) => s.id).join(',') == 'old,mid,new' &&
+          latest.last[1].name == '2027 春',
+      description: 'live edit & re-sort [old, mid, new]',
+    );
 
-    // 删除 new 后立即推送 [mid, old]
-    await repo.delete('new');
-    await waitForIds(['mid', 'old']);
+    // 4. 相同内容重复写入应由 listsEqual 去重，不再多推事件
+    final countBeforeNoop = latest.length;
+    await repo.upsert(midMoved);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(latest.length, countBeforeNoop);
+
+    // 5. 切换当前学期为 new，列表原子重排为 [new, mid, old]
+    await repo.setActive('new');
+    await _waitUntil(
+      () => latest.last.map((s) => s.id).join(',') == 'new,mid,old',
+      description: 'switch active to new',
+    );
+
+    // 6. 删除 mid 后立即推送 [new, old]
+    await repo.delete('mid');
+    await _waitUntil(
+      () => latest.last.map((s) => s.id).join(',') == 'new,old',
+      description: 'delete mid',
+    );
   });
 
-  test('semestersProvider 在当前学期上游失败时进入错误态，恢复后产出排序列表', () async {
+  test('semestersProvider 切换当前学期时不重建流，当前学期上游失败时进入错误态并可恢复', () async {
     final database = db.AppDatabase(NativeDatabase.memory());
     addTearDown(database.close);
-    final repo = SemesterRepository(database);
-    await repo.upsert(
+    final countingRepo = _CountingSemesterRepository(database);
+    await countingRepo.upsert(
       Semester(
         id: 'old',
         name: '旧学期',
@@ -184,7 +292,7 @@ void main() {
         totalWeeks: 18,
       ),
     );
-    await repo.upsert(
+    await countingRepo.upsert(
       Semester(
         id: 'cur',
         name: '当前学期',
@@ -198,6 +306,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         appDatabaseProvider.overrideWithValue(database),
+        semesterRepositoryProvider.overrideWithValue(countingRepo),
         activeSemesterProvider.overrideWith((ref) {
           if (fail) {
             return Stream<Semester?>.error(StateError('active stream failed'));
@@ -221,16 +330,28 @@ void main() {
     final list = await waitForAsyncData(
       container,
       semestersProvider,
-      (v) => v.length == 2,
+      (v) => v.length == 2 && v.first.id == 'cur',
     );
     expect(list.map((s) => s.id), ['cur', 'old']);
+    expect(countingRepo.watchSemestersCalls, 1);
+
+    // 切换当前学期为 old：列表原子重排，但 watchSemesters 流未被重建
+    await countingRepo.setActive('old');
+    final reordered = await waitForAsyncData(
+      container,
+      semestersProvider,
+      (v) => v.length == 2 && v.first.id == 'old',
+    );
+    expect(reordered.map((s) => s.id), ['old', 'cur']);
+    expect(countingRepo.watchSemestersCalls, 1);
   });
 
-  test('同一当前学期更新字段时不重建课程流，切换当前学期时切换课程流', () async {
+  test('同一当前学期更新字段时不重建普通课与整周课流，切换学期切换流，上游错误向下传播', () async {
     final database = db.AppDatabase(NativeDatabase.memory());
     addTearDown(database.close);
     final semesters = SemesterRepository(database);
     final countingCourses = _CountingCourseRepository(database);
+    final countingFullWeeks = _CountingFullWeekCourseRepository(database);
 
     final s1 = Semester(
       id: 's1',
@@ -266,47 +387,106 @@ void main() {
         endSection: 4,
       ),
     );
+    await countingFullWeeks.save(
+      const FullWeekCourse(
+        id: 'fw1',
+        semesterId: 's1',
+        name: '实习一',
+        weeks: [1],
+      ),
+    );
+    await countingFullWeeks.save(
+      const FullWeekCourse(
+        id: 'fw2',
+        semesterId: 's2',
+        name: '实习二',
+        weeks: [2],
+      ),
+    );
 
     final container = ProviderContainer(
       overrides: [
         appDatabaseProvider.overrideWithValue(database),
         courseRepositoryProvider.overrideWithValue(countingCourses),
+        fullWeekCourseRepositoryProvider.overrideWithValue(countingFullWeeks),
       ],
     );
     addTearDown(container.dispose);
     container.listen(activeSemesterProvider, (_, __) {});
     container.listen(scheduleCoursesProvider, (_, __) {});
+    container.listen(scheduleFullWeekCoursesProvider, (_, __) {});
 
     final firstCourses = await waitForAsyncData(
       container,
       scheduleCoursesProvider,
       (v) => v.length == 1 && v.single.id == 'c1',
     );
+    final firstFullWeeks = await waitForAsyncData(
+      container,
+      scheduleFullWeekCoursesProvider,
+      (v) => v.length == 1 && v.single.id == 'fw1',
+    );
     expect(firstCourses.single.name, '高数');
+    expect(firstFullWeeks.single.name, '实习一');
     expect(countingCourses.watchedSemesterIds, ['s1']);
+    expect(countingFullWeeks.watchedSemesterIds, ['s1']);
 
-    // 编辑同一当前学期的名称和当前周：activeSemesterProvider 更新，但课程流不重建
-    await semesters.upsert(s1.copyWith(name: '改名学期一', currentWeekOverride: 4));
+    // 编辑同一当前学期的名称、当前周和总周数：普通课与整周课流均不重建
+    await semesters.upsert(
+      s1.copyWith(name: '改名学期一', currentWeekOverride: 4, totalWeeks: 16),
+    );
     await waitForAsyncData(
       container,
       activeSemesterProvider,
-      (s) => s?.name == '改名学期一' && s?.currentWeekOverride == 4,
+      (s) =>
+          s?.name == '改名学期一' &&
+          s?.currentWeekOverride == 4 &&
+          s?.totalWeeks == 16,
     );
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(countingCourses.watchedSemesterIds, ['s1']);
+    expect(countingFullWeeks.watchedSemesterIds, ['s1']);
 
-    // 切换到 s2：课程流自动切换到 s2
+    // 切换到 s2：普通课与整周课流均自动切换到 s2
     await semesters.setActive('s2');
     final nextCourses = await waitForAsyncData(
       container,
       scheduleCoursesProvider,
       (v) => v.length == 1 && v.single.id == 'c2',
     );
+    final nextFullWeeks = await waitForAsyncData(
+      container,
+      scheduleFullWeekCoursesProvider,
+      (v) => v.length == 1 && v.single.id == 'fw2',
+    );
     expect(nextCourses.single.name, '大物');
+    expect(nextFullWeeks.single.name, '实习二');
     expect(countingCourses.watchedSemesterIds, ['s1', 's2']);
+    expect(countingFullWeeks.watchedSemesterIds, ['s1', 's2']);
+
+    // 上游 activeSemesterProvider 失败时，两路课程流均直接传播 AsyncError
+    final errorContainer = ProviderContainer(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(database),
+        activeSemesterProvider.overrideWith(
+          (ref) => Stream<Semester?>.error(StateError('upstream failed')),
+        ),
+      ],
+    );
+    addTearDown(errorContainer.dispose);
+    errorContainer.listen(scheduleCoursesProvider, (_, __) {});
+    errorContainer.listen(scheduleFullWeekCoursesProvider, (_, __) {});
+    await expectLater(
+      errorContainer.read(scheduleCoursesProvider.future),
+      throwsA(isA<StateError>()),
+    );
+    await expectLater(
+      errorContainer.read(scheduleFullWeekCoursesProvider.future),
+      throwsA(isA<StateError>()),
+    );
   });
 
-  test('SelectedWeekNotifier 支持首屏定位、加载前手动选周保留与同周期缩短钳制', () async {
+  test('SelectedWeekNotifier 支持加载前手动选周保留与越界钳制，以及同学期总周数缩短钳制', () async {
     final today = DateTime(2026, 9, 23); // 开学第 3 周
     final controller = StreamController<Semester?>();
     addTearDown(controller.close);
@@ -322,15 +502,15 @@ void main() {
     addTearDown(container.dispose);
     container.listen(selectedWeekProvider, (_, __) {});
 
-    // 首次加载前手动选到第 12 周，首条学期到达后保留该查看周
-    container.read(selectedWeekProvider.notifier).goTo(12, totalWeeks: 18);
-    expect(container.read(selectedWeekProvider), 12);
+    // 首次加载前手动选到第 25 周，首条学期（12 周）到达后保留手动语义并钳制到 12 周
+    container.read(selectedWeekProvider.notifier).goTo(25);
+    expect(container.read(selectedWeekProvider), 25);
 
     final s1 = Semester(
       id: 's1',
       name: '学期一',
       startDate: DateTime(2026, 9, 7),
-      totalWeeks: 18,
+      totalWeeks: 12,
     );
     controller.add(s1);
     await waitForAsyncData(container, activeSemesterProvider, (s) => s?.id == 's1');
@@ -397,6 +577,7 @@ void main() {
     container.read(selectedWeekProvider.notifier).goTo(11, totalWeeks: 18);
     expect(container.read(selectedWeekProvider), 11);
     container.invalidate(activeSemesterProvider);
+    expect(container.read(activeSemesterProvider).isLoading, isTrue);
     await waitForAsyncData(container, activeSemesterProvider, (s) => s?.id == 's1');
     expect(container.read(selectedWeekProvider), 11);
 

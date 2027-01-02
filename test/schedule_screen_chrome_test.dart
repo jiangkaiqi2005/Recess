@@ -24,6 +24,8 @@ import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
 
+import 'support/provider_wait.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1111,16 +1113,12 @@ void main() {
         activate: true,
       );
     });
-    for (var i = 0;
-        i < 40 &&
-            container.read(activeSemesterProvider).valueOrNull?.id !=
-                'new-semester';
-        i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump();
-    }
+    await pumpUntilAsyncData(
+      tester,
+      container,
+      activeSemesterProvider,
+      (s) => s?.id == 'new-semester',
+    );
     await tester.pumpAndSettle();
 
     final pageView = tester.widget<PageView>(find.byType(PageView));

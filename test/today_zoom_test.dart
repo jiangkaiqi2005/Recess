@@ -1179,16 +1179,12 @@ void main() {
               ),
             );
       });
-      for (var i = 0;
-          i < 40 &&
-              container.read(activeSemesterProvider).valueOrNull?.totalWeeks !=
-                  8;
-          i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump();
-      }
+      await pumpUntilAsyncData(
+        tester,
+        container,
+        activeSemesterProvider,
+        (s) => s?.totalWeeks == 8,
+      );
       await tester.pump();
       await tester.pumpAndSettle();
 
