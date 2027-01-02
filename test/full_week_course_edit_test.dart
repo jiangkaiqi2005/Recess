@@ -13,7 +13,7 @@ import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/course_repository.dart';
 import 'package:recess/data/repositories/full_week_course_repository.dart';
 import 'package:recess/data/repositories/semester_repository.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/presentation/course_edit_screen.dart';
 
 /// 整周课复用课程编辑页：能改名称、教师、教室、周次、颜色、备注，
@@ -72,8 +72,9 @@ void main() {
         GoRoute(path: '/', builder: (_, __) => const Text('首页')),
         GoRoute(
           path: '/edit',
-          builder: (_, __) =>
-              CourseEditScreen(courseId: fullWeekCourseEditExtra('f1')),
+          builder: (_, __) => const CourseEditScreen(
+            target: CourseEditTarget.editFullWeek('f1'),
+          ),
         ),
       ],
     );

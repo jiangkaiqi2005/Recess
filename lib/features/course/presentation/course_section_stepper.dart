@@ -4,18 +4,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 /// 节次双端步进器：起始节次与结束节次并排步进，并实时展示对应起止时刻。
 class CourseSectionStepper extends ConsumerWidget {
-  const CourseSectionStepper({super.key});
+  final CourseEditTarget target;
+  const CourseSectionStepper({super.key, required this.target});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final (startSection, endSection) = ref.watch(
-      courseFormProvider.select((c) => (c.startSection, c.endSection)),
+      courseEditSessionProvider(target).select((async) {
+        final draft = async.valueOrNull?.draft;
+        return (draft?.startSection ?? 1, draft?.endSection ?? 2);
+      }),
     );
     final sectionTimes = ref.watch(sectionTimesProvider);
     final maxSection = stepperMaxSection(
@@ -29,7 +33,7 @@ class CourseSectionStepper extends ConsumerWidget {
 
     final startClock = sectionTimes[startSection]?.startTime ?? '';
     final endClock = sectionTimes[endSection]?.endTime ?? '';
-    final form = ref.read(courseFormProvider.notifier);
+    final session = ref.read(courseEditSessionProvider(target).notifier);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
@@ -51,11 +55,11 @@ class CourseSectionStepper extends ConsumerWidget {
               canIncrement: startSection < maxSection,
               onDecrement: () {
                 AppHaptics.tick();
-                form.setStartSection(startSection - 1);
+                session.setStartSection(startSection - 1);
               },
               onIncrement: () {
                 AppHaptics.tick();
-                form.setStartSection(startSection + 1);
+                session.setStartSection(startSection + 1);
               },
             ),
           ),
@@ -81,11 +85,11 @@ class CourseSectionStepper extends ConsumerWidget {
               canIncrement: endSection < maxSection,
               onDecrement: () {
                 AppHaptics.tick();
-                form.setEndSection(endSection - 1);
+                session.setEndSection(endSection - 1);
               },
               onIncrement: () {
                 AppHaptics.tick();
-                form.setEndSection(endSection + 1);
+                session.setEndSection(endSection + 1);
               },
             ),
           ),

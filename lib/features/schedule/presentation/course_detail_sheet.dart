@@ -22,7 +22,7 @@ import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/data/providers/database_providers.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/application/course_platforms_provider.dart';
 import 'package:recess/features/course/domain/course_clock.dart';
 import 'package:recess/features/course/presentation/course_platform_display.dart';
@@ -692,11 +692,15 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
           widget.route.onJumpToWeek == null ? null : _handleJumpToWeek,
       onEdit: () => _openEditRoute(
         context,
-        course is FullWeekCourse
-            ? fullWeekCourseEditExtra(course.id)
-            : course.id,
+        (course is FullWeekCourse
+                ? CourseEditTarget.editFullWeek(course.id)
+                : CourseEditTarget.edit(course.id))
+            .toRouteExtra()!,
       ),
-      onCopy: () => _openEditRoute(context, 'copy:${course.id}'),
+      onCopy: () => _openEditRoute(
+        context,
+        CourseEditTarget.copy(course.id).toRouteExtra()!,
+      ),
     );
 
     final Widget? narrowPreview = hasOrigin

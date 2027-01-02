@@ -3,13 +3,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:recess/core/models/course_platform.dart';
 import 'package:recess/core/theme/app_theme.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
-import 'package:recess/features/course/application/course_platforms_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/presentation/course_platform_display.dart';
 
 /// 「课程平台」区块：列表 + 添加/编辑/删除。改动随页面「保存」一起持久化。
 class CoursePlatformSection extends ConsumerWidget {
-  const CoursePlatformSection({super.key});
+  final CourseEditTarget target;
+  const CoursePlatformSection({super.key, required this.target});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -17,10 +17,16 @@ class CoursePlatformSection extends ConsumerWidget {
     final isDark = theme.brightness == Brightness.dark;
     final colorScheme = theme.colorScheme;
     final surfaceSubtle = AppColors.surfaceSubtle(theme.brightness);
-    final courseName =
-        ref.watch(courseFormProvider.select((c) => c.name.trim()));
-    final platforms = ref.watch(coursePlatformsFormProvider);
-    final notifier = ref.read(coursePlatformsFormProvider.notifier);
+    final (courseName, platforms) = ref.watch(
+      courseEditSessionProvider(target).select((async) {
+        final s = async.valueOrNull;
+        return (
+          s?.draft.name.trim() ?? '',
+          s?.platforms ?? const <CoursePlatform>[],
+        );
+      }),
+    );
+    final session = ref.read(courseEditSessionProvider(target).notifier);
 
     Future<void> edit(int? index) async {
       final result = await showDialog<CoursePlatform>(
@@ -31,9 +37,9 @@ class CoursePlatformSection extends ConsumerWidget {
       );
       if (result == null) return;
       if (index == null) {
-        notifier.add(result);
+        session.addPlatform(result);
       } else {
-        notifier.replaceAt(index, result);
+        session.replacePlatformAt(index, result);
       }
     }
 
@@ -110,7 +116,7 @@ class CoursePlatformSection extends ConsumerWidget {
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline, size: 19),
                   tooltip: '删除平台',
-                  onPressed: () => notifier.removeAt(i),
+                  onPressed: () => session.removePlatformAt(i),
                 ),
                 onTap: () => edit(i),
               ),

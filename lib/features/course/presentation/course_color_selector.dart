@@ -5,18 +5,24 @@ import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
 import 'package:recess/features/settings/application/app_preferences_provider.dart';
 
 /// 8 色点 + 右侧当前色名（紧邻大号无框课程名下方）。
 class CourseColorSelector extends ConsumerWidget {
-  const CourseColorSelector({super.key});
+  final CourseEditTarget target;
+  const CourseColorSelector({super.key, required this.target});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colorValue =
-        ref.watch(courseFormProvider.select((c) => c.colorValue));
+    final colorValue = ref.watch(
+      courseEditSessionProvider(target).select(
+        (async) =>
+            async.valueOrNull?.draft.colorValue ??
+            AppConstants.defaultCourseColor,
+      ),
+    );
     final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -39,7 +45,9 @@ class CourseColorSelector extends ConsumerWidget {
             onTap: () {
               AppHaptics.tick();
               if (displayColor != palette[i]) {
-                ref.read(courseFormProvider.notifier).setColor(palette[i]);
+                ref
+                    .read(courseEditSessionProvider(target).notifier)
+                    .setColor(palette[i]);
               }
             },
           ),

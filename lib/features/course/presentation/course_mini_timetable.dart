@@ -9,10 +9,9 @@ import 'package:recess/core/models/course.dart';
 import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/theme/course_card_color.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
-import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
@@ -21,11 +20,12 @@ const double _miniGridHeight = 152.0;
 /// 上半区实时迷你课表卡片：展示同学期已有普通课轮廓与当前编辑课实时预览，
 /// 支持点星期或直点网格落位、实时撞课提醒与整周课顶部全天色条预览。
 class CourseMiniTimetableCard extends ConsumerWidget {
-  final bool fullWeek;
-  const CourseMiniTimetableCard({super.key, required this.fullWeek});
+  final CourseEditTarget target;
+  const CourseMiniTimetableCard({super.key, required this.target});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 仅订阅影响迷你课表与冲突条的切片字段，避免输入教师/备注触发重建。
     final (
       id,
       semesterId,
@@ -36,35 +36,31 @@ class CourseMiniTimetableCard extends ConsumerWidget {
       endSection,
       weeks,
       colorValue,
+      otherPeers,
+      totalWeeks,
+      fullWeek,
     ) = ref.watch(
-      courseFormProvider.select((c) => (
-            c.id,
-            c.semesterId,
-            c.name,
-            c.location,
-            c.dayOfWeek,
-            c.startSection,
-            c.endSection,
-            c.weeks,
-            c.colorValue,
-          )),
+      courseEditSessionProvider(target).select((async) {
+        final s = async.requireValue;
+        final c = s.draft;
+        return (
+          c.id,
+          c.semesterId,
+          c.name,
+          c.location,
+          c.dayOfWeek,
+          c.startSection,
+          c.endSection,
+          c.weeks,
+          c.colorValue,
+          s.peers,
+          s.totalWeeks,
+          s.isFullWeek,
+        );
+      }),
     );
-    final allPeers =
-        ref.watch(courseEditPeersProvider(semesterId)).valueOrNull ??
-            const <Course>[];
     final sectionTimes = ref.watch(sectionTimesProvider);
-    final totalWeeks = fullWeek
-        ? ref.watch(
-            activeSemesterProvider.select(
-              (s) => s.whenOrNull(data: (sem) => sem?.totalWeeks) ?? 18,
-            ),
-          )
-        : 18;
-
-    // 整周课与普通课分表存储，整周课模式不按 id 过滤普通课以避免跨表 ID 碰撞。
-    final otherPeers = (fullWeek || id.isEmpty)
-        ? allPeers
-        : [for (final p in allPeers) if (p.id != id) p];
+    final session = ref.read(courseEditSessionProvider(target).notifier);
 
     final visibleSections = miniTimetableSectionCount(
       lastTimedSection: lastTimedSection(sectionTimes),
@@ -138,7 +134,7 @@ class CourseMiniTimetableCard extends ConsumerWidget {
             unselectedColor: colorScheme.onSurfaceVariant,
             onSelectDay: (day) {
               AppHaptics.tick();
-              ref.read(courseFormProvider.notifier).setDayOfWeek(day);
+              session.setDayOfWeek(day);
             },
           ),
           if (fullWeek)
@@ -165,11 +161,11 @@ class CourseMiniTimetableCard extends ConsumerWidget {
                 currentEnd: endSection,
               );
               AppHaptics.tick();
-              ref.read(courseFormProvider.notifier).setSlot(
-                    dayOfWeek: day,
-                    startSection: next.startSection,
-                    endSection: next.endSection,
-                  );
+              session.setSlot(
+                dayOfWeek: day,
+                startSection: next.startSection,
+                endSection: next.endSection,
+              );
             },
           ),
           if (conflicts.isNotEmpty)

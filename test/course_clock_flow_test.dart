@@ -22,7 +22,7 @@ import 'package:recess/features/settings/application/section_times_provider.dart
 import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 
 import 'support/widget_sync.dart';
 
@@ -328,19 +328,27 @@ void main() {
             'c',
           ))!.copyWith(useExplicitTimes: explicit);
           await repo.upsert(original);
-          final initial = await container.read(
-            courseInitialProvider(entry == '编辑' ? 'c' : 'copy:c').future,
+          final target =
+              entry == '编辑'
+                  ? const CourseEditTarget.edit('c')
+                  : const CourseEditTarget.copy('c');
+          final subscription = container.listen(
+            courseEditSessionProvider(target),
+            (_, __) {},
           );
-          final subscription = container.listen(courseFormProvider, (_, __) {});
           addTearDown(subscription.close);
-          final form = container.read(courseFormProvider.notifier);
-          form.init(initial);
-          form.setStartSection(2);
-          form.setEndSection(2);
-          expect(await form.save(), true);
+          final initialState = await container.read(
+            courseEditSessionProvider(target).future,
+          );
+          final session = container.read(
+            courseEditSessionProvider(target).notifier,
+          );
+          session.setStartSection(2);
+          session.setEndSection(2);
+          expect(await session.save(), isA<CourseSaved>());
           return (await repo.getCourses(
             's',
-          )).singleWhere((c) => c.name == initial.name);
+          )).singleWhere((c) => c.name == initialState.initialCourse.name);
         }))!;
         expect(result.useExplicitTimes, explicit);
         expect((result.startTime, result.endTime), ('08:30', '09:00'));

@@ -17,7 +17,7 @@ import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/course_repository.dart';
 import 'package:recess/data/repositories/semester_repository.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/application/course_platforms_provider.dart';
 import 'package:recess/features/course/presentation/course_edit_screen.dart';
 import 'package:recess/features/schedule/presentation/course_detail_sheet.dart';
@@ -819,7 +819,14 @@ void main() {
       // 点击已选中的蓝染色样不应弄脏表单或改写原经典存储色。
       await tester.tap(swatch(0xFF40709D));
       await tester.pump();
-      expect(env.container.read(courseFormProvider).colorValue, 0xFF4399F1);
+      expect(
+        env.container
+            .read(courseEditSessionProvider(const CourseEditTarget.edit('c1')))
+            .requireValue
+            .draft
+            .colorValue,
+        0xFF4399F1,
+      );
 
       await tester.tap(find.byTooltip('保存'));
       await tester.pumpAndSettle();
@@ -836,7 +843,14 @@ void main() {
 
       await tester.tap(swatch(0xFF9B5C4F));
       await tester.pump();
-      expect(env.container.read(courseFormProvider).colorValue, 0xFF9B5C4F);
+      expect(
+        env.container
+            .read(courseEditSessionProvider(const CourseEditTarget.edit('c1')))
+            .requireValue
+            .draft
+            .colorValue,
+        0xFF9B5C4F,
+      );
       expect(
         find.descendant(
           of: swatch(0xFF9B5C4F),

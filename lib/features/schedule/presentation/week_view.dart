@@ -23,6 +23,7 @@ import 'package:recess/core/widgets/load_failed_view.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/data/providers/database_providers.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/schedule/domain/today_zoom_math.dart';
@@ -446,7 +447,10 @@ class _WeekViewState extends ConsumerState<WeekView> {
       ) {
         if (cardRect == null || cardRect.isEmpty) {
           if (context.mounted) {
-            context.push('/course/edit', extra: course.id);
+            context.push(
+              '/course/edit',
+              extra: CourseEditTarget.edit(course.id).toRouteExtra(),
+            );
           }
           return null;
         }
@@ -682,9 +686,10 @@ class _WeekViewState extends ConsumerState<WeekView> {
             }
             context.push(
               '/course/edit',
-              extra: action == _CourseQuickAction.edit
-                  ? course.id
-                  : 'copy:${course.id}',
+              extra: (action == _CourseQuickAction.edit
+                      ? CourseEditTarget.edit(course.id)
+                      : CourseEditTarget.copy(course.id))
+                  .toRouteExtra(),
             );
           case _CourseQuickAction.delete:
             final confirmed = await confirmAction(

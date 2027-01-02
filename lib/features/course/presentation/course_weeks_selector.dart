@@ -3,17 +3,18 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:recess/core/constants/app_constants.dart';
 import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/theme/app_theme.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
-import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/app_preferences_provider.dart';
 
 /// 上课周次卡片（默认展开、可折叠）：单行 5 等分快捷条 + 6 列连续融合色带，
 /// 保留点击切换与横向滑动 / 长按拖动连续涂抹勾选及刻度触感。
 class CourseWeeksSelector extends ConsumerStatefulWidget {
-  const CourseWeeksSelector({super.key});
+  final CourseEditTarget target;
+  const CourseWeeksSelector({super.key, required this.target});
 
   @override
   ConsumerState<CourseWeeksSelector> createState() =>
@@ -41,11 +42,16 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
     return null;
   }
 
+  CourseEditSessionNotifier get _session =>
+      ref.read(courseEditSessionProvider(widget.target).notifier);
+
   void _startPaint(Offset globalPosition, {Offset? initialDownPos}) {
     final anchor = initialDownPos ?? globalPosition;
     final week = _hitWeek(anchor) ?? _hitWeek(globalPosition);
     if (week == null) return;
-    final current = ref.read(courseFormProvider).weeks;
+    final current =
+        ref.read(courseEditSessionProvider(widget.target)).valueOrNull?.draft.weeks ??
+            const <int>[];
     _paintSelected = !current.contains(week);
     _lastPaintedWeek = null;
     _applyPaint(week);
@@ -71,10 +77,13 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
     _lastPaintedWeek = week;
     final target = _paintSelected;
     if (target == null) return;
-    final hasWeek = ref.read(courseFormProvider).weeks.contains(week);
+    final weeks =
+        ref.read(courseEditSessionProvider(widget.target)).valueOrNull?.draft.weeks ??
+            const <int>[];
+    final hasWeek = weeks.contains(week);
     if (hasWeek != target) {
       AppHaptics.tick();
-      ref.read(courseFormProvider.notifier).toggleWeek(week, maxWeek: _maxWeek);
+      _session.toggleWeek(week, maxWeek: _maxWeek);
     }
   }
 
@@ -89,7 +98,7 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
     required Color softTint,
     required Color inkColor,
     required Color unselectedColor,
-    required CourseFormNotifier form,
+    required CourseEditSessionNotifier session,
   }) {
     final rowCount = (totalWeeks + 5) ~/ 6;
     // 6 列连续融合色带（支持点选与横向/长按滑动连续涂抹）
@@ -128,7 +137,7 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
                         unselectedColor: unselectedColor,
                         onToggle: (w) {
                           AppHaptics.tick();
-                          form.toggleWeek(w, maxWeek: _maxWeek);
+                          session.toggleWeek(w, maxWeek: _maxWeek);
                         },
                       ),
                     ),
@@ -143,13 +152,15 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
 
   @override
   Widget build(BuildContext context) {
-    final weeks = ref.watch(courseFormProvider.select((c) => c.weeks));
-    final colorValue =
-        ref.watch(courseFormProvider.select((c) => c.colorValue));
-    final totalWeeks = ref.watch(
-      activeSemesterProvider.select(
-        (s) => s.whenOrNull(data: (sem) => sem?.totalWeeks) ?? 18,
-      ),
+    final (weeks, colorValue, totalWeeks) = ref.watch(
+      courseEditSessionProvider(widget.target).select((async) {
+        final s = async.valueOrNull;
+        return (
+          s?.draft.weeks ?? const <int>[],
+          s?.draft.colorValue ?? AppConstants.defaultCourseColor,
+          s?.totalWeeks ?? 18,
+        );
+      }),
     );
     _lastTotalWeeks = totalWeeks;
 
@@ -169,7 +180,7 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
       dark: isDark,
       style: paletteStyle,
     );
-    final form = ref.read(courseFormProvider.notifier);
+    final session = _session;
 
     return Container(
       decoration: BoxDecoration(
@@ -202,7 +213,7 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
                     backgroundColor: surfaceMuted,
                     foregroundColor: colorScheme.onSurfaceVariant,
                     totalWeeks: totalWeeks,
-                    form: form,
+                    session: session,
                   ),
                   const SizedBox(height: 10),
                   _buildWeekGrid(
@@ -211,7 +222,7 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
                     softTint: softTint,
                     inkColor: inkColor,
                     unselectedColor: colorScheme.onSurfaceVariant,
-                    form: form,
+                    session: session,
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -412,13 +423,13 @@ class _QuickWeeksBar extends StatelessWidget {
   final Color backgroundColor;
   final Color foregroundColor;
   final int totalWeeks;
-  final CourseFormNotifier form;
+  final CourseEditSessionNotifier session;
 
   const _QuickWeeksBar({
     required this.backgroundColor,
     required this.foregroundColor,
     required this.totalWeeks,
-    required this.form,
+    required this.session,
   });
 
   Widget _action(String label, VoidCallback onPressed) => Expanded(
@@ -463,12 +474,12 @@ class _QuickWeeksBar extends StatelessWidget {
           children: [
             _action(
               '全选',
-              () => form.setAllWeeks(List.generate(totalWeeks, (i) => i + 1)),
+              () => session.setAllWeeks(List.generate(totalWeeks, (i) => i + 1)),
             ),
-            _action('单周', () => form.setOddWeeks(totalWeeks)),
-            _action('双周', () => form.setEvenWeeks(totalWeeks)),
-            _action('反选', () => form.invertWeeks(totalWeeks)),
-            _action('清空', form.clearWeeks),
+            _action('单周', () => session.setOddWeeks(totalWeeks)),
+            _action('双周', () => session.setEvenWeeks(totalWeeks)),
+            _action('反选', () => session.invertWeeks(totalWeeks)),
+            _action('清空', session.clearWeeks),
           ],
         ),
       ),

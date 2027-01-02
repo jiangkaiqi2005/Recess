@@ -1,85 +1,57 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:recess/core/haptics/app_haptics.dart';
 import 'package:recess/core/models/course.dart';
-import 'package:recess/core/models/course_platform.dart';
 import 'package:recess/core/motion/page_morph.dart';
 import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/load_failed_view.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
-import 'package:recess/data/providers/database_providers.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
-import 'package:recess/features/course/application/course_platforms_provider.dart';
-import 'package:recess/features/course/domain/unsaved_course_changes.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/presentation/course_color_selector.dart';
 import 'package:recess/features/course/presentation/course_mini_timetable.dart';
 import 'package:recess/features/course/presentation/course_platform_section.dart';
 import 'package:recess/features/course/presentation/course_section_stepper.dart';
 import 'package:recess/features/course/presentation/course_weeks_selector.dart';
 
-class CourseEditScreen extends ConsumerStatefulWidget {
+class CourseEditScreen extends ConsumerWidget {
   final String? courseId;
-  const CourseEditScreen({super.key, this.courseId});
+  final CourseEditTarget? target;
 
-  @override
-  ConsumerState<CourseEditScreen> createState() => _CourseEditScreenState();
-}
+  const CourseEditScreen({super.key, this.courseId, this.target});
 
-class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
-  bool _initialized = false;
-  bool _formReady = false;
-  Course? _initialCourse;
-  List<CoursePlatform>? _initialPlatforms;
+  CourseEditTarget get _effectiveTarget =>
+      target ?? CourseEditTarget.fromRouteExtra(courseId);
 
-  bool get _isCopy => widget.courseId?.startsWith('copy:') ?? false;
-  bool get _isEdit =>
-      widget.courseId != null && widget.courseId!.isNotEmpty && !_isCopy;
-  bool get _isFullWeek => isFullWeekCourseEdit(widget.courseId);
-
-  String get _appBarTitle {
-    if (_isFullWeek) return '编辑整周课';
-    return _isEdit ? '编辑课程' : '添加课程';
-  }
-
-  void _initFormOnce(Course initial) {
-    if (_initialized) return;
-    _initialized = true;
-    _initialCourse = initial;
-    Future.microtask(() async {
-      if (!mounted) return;
-      ref.read(courseFormProvider.notifier).init(initial, fullWeek: _isFullWeek);
-      setState(() => _formReady = true);
-      await ref.read(coursePlatformsFormProvider.notifier).init(
-            semesterId: initial.semesterId,
-            courseName: initial.name,
-            originalName: initial.id.isEmpty ? null : initial.name,
-          );
-      if (!mounted) return;
-      setState(() {
-        _initialPlatforms = List.unmodifiable(
-          ref.read(coursePlatformsFormProvider),
-        );
-      });
-    });
+  String _appBarTitle(CourseEditTarget target) {
+    if (target.isFullWeek) return '编辑整周课';
+    return target.isEdit ? '编辑课程' : '添加课程';
   }
 
   @override
-  Widget build(BuildContext context) {
-    final initAsync = ref.watch(courseInitialProvider(widget.courseId));
+  Widget build(BuildContext context, WidgetRef ref) {
+    final effectiveTarget = _effectiveTarget;
+    // 仅订阅加载/错误/初始课程阶段，输入任意字段不触发整页重建，同时自然保活 autoDispose 会话。
+    final phase = ref.watch(
+      courseEditSessionProvider(effectiveTarget).select(
+        (async) => (
+          isLoading: async.isLoading,
+          hasError: async.hasError,
+          initialCourse: async.valueOrNull?.initialCourse,
+        ),
+      ),
+    );
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    // 由页面持有表单与平台两个 autoDispose notifier，既避免 init 微任务与首帧挂载之间
-    // 被回收重置，也避免平台区块滚出视口时丢失已加载草稿；监听 .notifier 不触发重建。
-    ref.watch(courseFormProvider.notifier);
-    ref.watch(coursePlatformsFormProvider.notifier);
 
     return _CourseEditPopScope(
-      initialCourse: _initialCourse,
-      initialPlatforms: _initialPlatforms,
-      onPopInvokedWithResult: _handlePopInvoked,
+      target: effectiveTarget,
+      onPopInvokedWithResult: (didPop, result) =>
+          _handlePopInvoked(context, didPop),
       child: Scaffold(
         appBar: AppBar(
           automaticallyImplyLeading: false,
@@ -106,7 +78,7 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
             ),
           ),
           title: Text(
-            _appBarTitle,
+            _appBarTitle(effectiveTarget),
             style: theme.textTheme.titleMedium?.copyWith(
               fontSize: 16,
               fontWeight: FontWeight.w700,
@@ -117,9 +89,8 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
               padding: const EdgeInsets.only(right: 14),
               child: Center(
                 child: _SaveCircleButton(
-                  initialCourse: _initialCourse,
-                  initialPlatforms: _initialPlatforms,
-                  onPressed: () => _save(context),
+                  target: effectiveTarget,
+                  onPressed: () => _save(context, ref, effectiveTarget),
                 ),
               ),
             ),
@@ -128,43 +99,32 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
         body: GestureDetector(
           onTap: () => FocusScope.of(context).unfocus(),
           behavior: HitTestBehavior.translucent,
-          child: initAsync.when(
-            loading: () => const Center(child: CircularProgressIndicator()),
-            // 初始化失败：易懂说明 + 重试；重试按当前路由参数重新执行初始化，
-            // 成功后仍走原有「仅初始化一次」的表单与课程平台流程。
-            error: (e, _) => LoadFailedView(
-              title: '课程加载失败',
-              message: '课程数据没有读取出来，点击重试重新加载',
-              onRetry: () =>
-                  ref.invalidate(courseInitialProvider(widget.courseId)),
-            ),
-            data: (initial) {
-              _initFormOnce(initial);
-              // 等待微任务把真实 initial 写入 courseFormProvider 后再首次挂载表单，
-              // 彻底消除第 0 帧默认占位态（周一 1–2 节/空名）闪动与入页伪下落弹簧动画。
-              if (!_formReady) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              return CourseFormBody(
-                initial: initial,
-                isEdit: _isEdit,
-                fullWeek: _isFullWeek,
-              );
-            },
-          ),
+          child: phase.hasError
+              ? LoadFailedView(
+                  title: '课程加载失败',
+                  message: '课程数据没有读取出来，点击重试重新加载',
+                  onRetry: () =>
+                      ref.invalidate(courseEditSessionProvider(effectiveTarget)),
+                )
+              : (phase.isLoading || phase.initialCourse == null)
+                  ? const Center(child: CircularProgressIndicator())
+                  : CourseFormBody(
+                      target: effectiveTarget,
+                      initial: phase.initialCourse!,
+                    ),
         ),
       ),
     );
   }
 
-  Future<void> _handlePopInvoked(bool didPop, Object? result) async {
+  Future<void> _handlePopInvoked(BuildContext context, bool didPop) async {
     if (didPop) return;
-    if (context.mounted && await _confirmDiscard() && context.mounted) {
+    if (context.mounted && await _confirmDiscard(context) && context.mounted) {
       context.pop();
     }
   }
 
-  Future<bool> _confirmDiscard() => confirmAction(
+  Future<bool> _confirmDiscard(BuildContext context) => confirmAction(
         context,
         title: '放弃修改？',
         message: '你有未保存的修改，确定要放弃吗？',
@@ -172,37 +132,30 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
         confirmLabel: '放弃',
       );
 
-  Future<void> _save(BuildContext context) async {
-    final course = ref.read(courseFormProvider);
-    if (course.name.trim().isEmpty) {
-      AppHaptics.error();
-      showMessage(context, '请填写课程名称');
-      return;
-    }
+  Future<void> _save(
+    BuildContext context,
+    WidgetRef ref,
+    CourseEditTarget target,
+  ) async {
     try {
-      final result = await ref.read(courseFormProvider.notifier).save(
-            platforms: ref
-                .read(coursePlatformsFormProvider.notifier)
-                .pendingForCurrentName,
-          );
+      final result =
+          await ref.read(courseEditSessionProvider(target).notifier).save();
       if (!context.mounted) return;
       switch (result) {
-        case null:
+        case CourseSaveInvalid(reason: CourseSaveValidationError.missingName):
           AppHaptics.error();
-          showMessage(context, '请至少选择一周，否则课程不会显示');
-        case false:
+          showMessage(context, '请填写课程名称');
+        case CourseSaveInvalid(
+            reason: CourseSaveValidationError.noActiveSemester,
+          ):
           AppHaptics.error();
           showMessage(context, '请先在「学期管理」中创建学期');
-        case true:
+        case CourseSaveInvalid(reason: CourseSaveValidationError.missingWeeks):
+          AppHaptics.error();
+          showMessage(context, '请至少选择一周，否则课程不会显示');
+        case CourseSaved(:final slotChanged):
           AppHaptics.success();
-          final initial = _initialCourse;
-          if (_isEdit &&
-              initial != null &&
-              didCourseSlotChange(
-                initial: initial,
-                saved: course,
-                fullWeek: _isFullWeek,
-              )) {
+          if (slotChanged) {
             // 编辑已存在课程且变更了星期/节次/周次：旧网格位置已过期，退出走 0.92 淡出。
             PageMorphCoordinator.invalidateCurrentReturnTarget(context);
           }
@@ -270,22 +223,20 @@ class _AppBarCircleButton extends StatelessWidget {
 
 /// 顶栏右侧 36×36 圆形保存钮：按布尔脏态订阅，有改动时点亮为 App 主题蓝。
 class _SaveCircleButton extends ConsumerWidget {
-  final Course? initialCourse;
-  final List<CoursePlatform>? initialPlatforms;
+  final CourseEditTarget target;
   final VoidCallback onPressed;
 
   const _SaveCircleButton({
-    required this.initialCourse,
-    required this.initialPlatforms,
+    required this.target,
     required this.onPressed,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isDirty = watchCourseUnsavedChanges(
-      ref,
-      initialCourse: initialCourse,
-      initialPlatforms: initialPlatforms,
+    final isDirty = ref.watch(
+      courseEditSessionProvider(target).select(
+        (async) => async.valueOrNull?.hasUnsavedChanges ?? false,
+      ),
     );
     final colorScheme = Theme.of(context).colorScheme;
     return _AppBarCircleButton(
@@ -306,24 +257,22 @@ class _SaveCircleButton extends ConsumerWidget {
 
 /// 路由级退出保护封装：按布尔脏态订阅，避免已脏后继续输入重复重建自身或下层表单。
 class _CourseEditPopScope extends ConsumerWidget {
-  final Course? initialCourse;
-  final List<CoursePlatform>? initialPlatforms;
+  final CourseEditTarget target;
   final PopInvokedWithResultCallback<Object?> onPopInvokedWithResult;
   final Widget child;
 
   const _CourseEditPopScope({
-    required this.initialCourse,
-    required this.initialPlatforms,
+    required this.target,
     required this.onPopInvokedWithResult,
     required this.child,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final hasChanges = watchCourseUnsavedChanges(
-      ref,
-      initialCourse: initialCourse,
-      initialPlatforms: initialPlatforms,
+    final hasChanges = ref.watch(
+      courseEditSessionProvider(target).select(
+        (async) => async.valueOrNull?.hasUnsavedChanges ?? false,
+      ),
     );
     return PopScope<Object?>(
       // 路由级退出保护：关闭按钮、系统返回键与返回手势都经过这里。
@@ -335,16 +284,13 @@ class _CourseEditPopScope extends ConsumerWidget {
 }
 
 class CourseFormBody extends ConsumerStatefulWidget {
+  final CourseEditTarget target;
   final Course initial;
-  final bool isEdit;
 
-  /// 整周课没有星期、节次，也没有课程平台入口，这三块不显示。
-  final bool fullWeek;
   const CourseFormBody({
     super.key,
+    required this.target,
     required this.initial,
-    required this.isEdit,
-    this.fullWeek = false,
   });
 
   @override
@@ -352,17 +298,19 @@ class CourseFormBody extends ConsumerStatefulWidget {
 }
 
 class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
-  late final _nameCtrl = _controller(widget.initial.name, (text) {
-    ref.read(courseFormProvider.notifier).setName(text);
-    // 平台按课程名归属：名字一变，列表跟着换成新名字下的平台。
-    ref.read(coursePlatformsFormProvider.notifier).setCourseName(text);
-  });
-  late final _teacherCtrl = _controller(widget.initial.teacher,
-      (text) => ref.read(courseFormProvider.notifier).setTeacher(text));
-  late final _locationCtrl = _controller(widget.initial.location,
-      (text) => ref.read(courseFormProvider.notifier).setLocation(text));
-  late final _notesCtrl = _controller(widget.initial.notes,
-      (text) => ref.read(courseFormProvider.notifier).setNotes(text));
+  CourseEditSessionNotifier get _session =>
+      ref.read(courseEditSessionProvider(widget.target).notifier);
+
+  late final _nameCtrl = _controller(
+    widget.initial.name,
+    (text) => unawaited(_session.setName(text)),
+  );
+  late final _teacherCtrl =
+      _controller(widget.initial.teacher, (text) => _session.setTeacher(text));
+  late final _locationCtrl =
+      _controller(widget.initial.location, (text) => _session.setLocation(text));
+  late final _notesCtrl =
+      _controller(widget.initial.notes, (text) => _session.setNotes(text));
 
   TextEditingController _controller(String? value, ValueChanged<String> update) {
     final controller = TextEditingController(text: value ?? '');
@@ -384,6 +332,8 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final colorScheme = theme.colorScheme;
+    final target = widget.target;
+    final isFullWeek = target.isFullWeek;
 
     // 各个交互区块用 Consumer + select 独立订阅自身字段，输入文字时不重建整个表单。
     return CustomScrollView(
@@ -391,7 +341,7 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
         SliverToBoxAdapter(
           child: CourseMiniTimetableCard(
             key: const Key('course-edit-mini-timetable'),
-            fullWeek: widget.fullWeek,
+            target: target,
           ),
         ),
         DecoratedSliver(
@@ -442,18 +392,21 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                const CourseColorSelector(
-                  key: Key('course-edit-color-section'),
+                CourseColorSelector(
+                  key: const Key('course-edit-color-section'),
+                  target: target,
                 ),
-                if (!widget.fullWeek) ...const [
-                  SizedBox(height: 14),
+                if (!isFullWeek) ...[
+                  const SizedBox(height: 14),
                   CourseSectionStepper(
-                    key: Key('course-edit-section-stepper'),
+                    key: const Key('course-edit-section-stepper'),
+                    target: target,
                   ),
                 ],
                 const SizedBox(height: 14),
-                const CourseWeeksSelector(
-                  key: Key('course-edit-weeks-section'),
+                CourseWeeksSelector(
+                  key: const Key('course-edit-weeks-section'),
+                  target: target,
                 ),
                 const SizedBox(height: 14),
                 // TextField 1（左：教师）与 TextField 2（右：教室）
@@ -476,16 +429,17 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
                     ),
                   ],
                 ),
-                if (!widget.fullWeek) ...const [
-                  SizedBox(height: 16),
+                if (!isFullWeek) ...[
+                  const SizedBox(height: 16),
                   CoursePlatformSection(
-                    key: Key('course-edit-platform-section'),
+                    key: const Key('course-edit-platform-section'),
+                    target: target,
                   ),
                 ],
                 const SizedBox(height: 14),
                 // TextField 3：备注
                 _SoftNotesField(controller: _notesCtrl),
-                if (widget.isEdit) ...[
+                if (target.isEdit) ...[
                   const SizedBox(height: 18),
                   TactilePress(
                     child: SizedBox(
@@ -525,8 +479,7 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
   }
 
   Future<void> _delete(BuildContext context) async {
-    final id = widget.initial.id;
-    if (id.isEmpty) return;
+    if (!widget.target.isEdit) return;
     final confirmed = await confirmAction(
       context,
       title: '删除课程',
@@ -535,17 +488,12 @@ class _CourseFormBodyState extends ConsumerState<CourseFormBody> {
     );
     if (!confirmed || !context.mounted) return;
     try {
-      if (widget.fullWeek) {
-        await ref.read(fullWeekCourseRepositoryProvider).delete(id);
-      } else {
-        await ref.read(courseRepositoryProvider).delete(id);
-      }
+      final deleted = await _session.delete();
+      if (!deleted || !context.mounted) return;
       AppHaptics.success();
-      if (context.mounted) {
-        // 课程已删除，下层 Drift 流尚未必完成重建，显式失效返回落点走 0.92 淡出。
-        PageMorphCoordinator.invalidateCurrentReturnTarget(context);
-        context.pop();
-      }
+      // 课程已删除，下层 Drift 流尚未必完成重建，显式失效返回落点走 0.92 淡出。
+      PageMorphCoordinator.invalidateCurrentReturnTarget(context);
+      context.pop();
     } catch (e) {
       AppHaptics.error();
       if (context.mounted) showMessage(context, '删除失败：$e');

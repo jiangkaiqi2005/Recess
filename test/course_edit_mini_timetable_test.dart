@@ -16,7 +16,7 @@ import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/data/repositories/course_repository.dart';
 import 'package:recess/data/repositories/full_week_course_repository.dart';
 import 'package:recess/data/repositories/semester_repository.dart';
-import 'package:recess/features/course/application/course_form_provider.dart';
+import 'package:recess/features/course/application/course_edit_session.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
 import 'package:recess/features/course/presentation/course_edit_screen.dart';
 
@@ -318,7 +318,7 @@ void main() {
   ) async {
     await pumpEdit(
       tester,
-      courseId: fullWeekCourseEditExtra('f1'),
+      courseId: const CourseEditTarget.editFullWeek('f1').toRouteExtra(),
       disableAnimations: true,
     );
 
@@ -432,7 +432,7 @@ void main() {
     // 2. 整周课顶部全天预览条
     await pumpEdit(
       tester,
-      courseId: fullWeekCourseEditExtra('f-yellow'),
+      courseId: const CourseEditTarget.editFullWeek('f-yellow').toRouteExtra(),
       courses: const [],
       fullWeekCourses: const [
         FullWeekCourse(
@@ -525,7 +525,7 @@ void main() {
   testWidgets('整周课模式不按 id 过滤同学期普通课背景轮廓（防止跨表 ID 碰撞）', (tester) async {
     await pumpEdit(
       tester,
-      courseId: fullWeekCourseEditExtra('shared-id'),
+      courseId: const CourseEditTarget.editFullWeek('shared-id').toRouteExtra(),
       courses: const [
         Course(
           id: 'shared-id',
