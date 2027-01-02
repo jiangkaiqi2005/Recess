@@ -15,8 +15,7 @@ import 'package:recess/data/repositories/semester_repository.dart';
 import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/current_time_line_provider.dart';
-import 'package:recess/features/settings/application/haptics_settings_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/presentation/settings_screen.dart';
 
 void main() {
@@ -24,115 +23,6 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-  });
-
-  group('CurrentTimeLineSettingsNotifier 持久化', () {
-    test('默认两项均关闭；独立切换并持久化，新实例可完整恢复', () async {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      await pumpEventQueue();
-
-      expect(
-        container.read(currentTimeLineSettingsProvider),
-        const CurrentTimeLineSettings(
-          showInWeekView: false,
-          showInDayView: false,
-        ),
-      );
-
-      // 仅开启课表页当前时刻线，不影响今日页。
-      await container
-          .read(currentTimeLineSettingsProvider.notifier)
-          .setShowInWeekView(true);
-      expect(
-        container.read(currentTimeLineSettingsProvider),
-        const CurrentTimeLineSettings(
-          showInWeekView: true,
-          showInDayView: false,
-        ),
-      );
-
-      // 模拟重启：同一持久化存储下新实例恢复 (true, false)。
-      final restoredWeekOnly = CurrentTimeLineSettingsNotifier();
-      addTearDown(restoredWeekOnly.dispose);
-      await pumpEventQueue();
-      expect(
-        restoredWeekOnly.state,
-        const CurrentTimeLineSettings(
-          showInWeekView: true,
-          showInDayView: false,
-        ),
-      );
-
-      // 再独立开启今日页并关闭课表页，模拟重启后恢复 (false, true)。
-      await container
-          .read(currentTimeLineSettingsProvider.notifier)
-          .setShowInDayView(true);
-      await container
-          .read(currentTimeLineSettingsProvider.notifier)
-          .setShowInWeekView(false);
-      expect(
-        container.read(currentTimeLineSettingsProvider),
-        const CurrentTimeLineSettings(
-          showInWeekView: false,
-          showInDayView: true,
-        ),
-      );
-
-      final restoredDayOnly = CurrentTimeLineSettingsNotifier();
-      addTearDown(restoredDayOnly.dispose);
-      await pumpEventQueue();
-      expect(
-        restoredDayOnly.state,
-        const CurrentTimeLineSettings(
-          showInWeekView: false,
-          showInDayView: true,
-        ),
-      );
-    });
-
-    test('_load() 完成前 dispose 不抛出 StateError', () async {
-      SharedPreferences.setMockInitialValues({
-        CurrentTimeLineSettingsNotifier.weekPrefKey: true,
-        CurrentTimeLineSettingsNotifier.dayPrefKey: true,
-      });
-      final notifier = CurrentTimeLineSettingsNotifier();
-      notifier.dispose();
-      await pumpEventQueue();
-    });
-
-    test('构造后立即修改其中一项不被延迟的 _load() 覆盖，且另一项仍正常恢复', () async {
-      SharedPreferences.setMockInitialValues({
-        CurrentTimeLineSettingsNotifier.weekPrefKey: true,
-        CurrentTimeLineSettingsNotifier.dayPrefKey: true,
-      });
-      final notifier = CurrentTimeLineSettingsNotifier();
-      addTearDown(notifier.dispose);
-
-      final writeFuture = notifier.setShowInWeekView(false);
-      expect(notifier.state.showInWeekView, isFalse);
-      await writeFuture;
-      await pumpEventQueue();
-
-      expect(
-        notifier.state,
-        const CurrentTimeLineSettings(
-          showInWeekView: false,
-          showInDayView: true,
-        ),
-      );
-
-      final restored = CurrentTimeLineSettingsNotifier();
-      addTearDown(restored.dispose);
-      await pumpEventQueue();
-      expect(
-        restored.state,
-        const CurrentTimeLineSettings(
-          showInWeekView: false,
-          showInDayView: true,
-        ),
-      );
-    });
   });
 
   group('SettingsScreen 外观与交互当前时刻线开关', () {
@@ -245,7 +135,9 @@ void main() {
 
     testWidgets('关闭触感反馈总开关后切换当前时刻线开关保持静默但正常生效', (tester) async {
       final container = await pumpSettings(tester);
-      await container.read(hapticsEnabledProvider.notifier).setEnabled(false);
+      await container
+          .read(appPreferencesProvider.notifier)
+          .setHapticsEnabled(false);
       await tester.pumpAndSettle();
 
       final weekTile = find.widgetWithText(SwitchListTile, '课表页当前时刻线');

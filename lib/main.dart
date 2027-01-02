@@ -3,29 +3,41 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:recess/app/build_error_fallback.dart';
 import 'package:recess/app/router.dart';
 import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
-import 'package:recess/features/notification/application/reminder_settings_provider.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/course_palette_provider.dart';
-import 'package:recess/features/settings/application/haptics_settings_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
-import 'package:recess/features/settings/application/theme_mode_provider.dart';
 import 'package:recess/features/update/application/app_update_controller.dart';
 import 'package:recess/features/update/presentation/update_dialog.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LiquidGlassSurface.prewarmShader();
   // 应用内几乎不解码位图，收紧默认 100MB 图像缓存上限以降低内存峰值。
   PaintingBinding.instance.imageCache
     ..maximumSize = 50
     ..maximumSizeBytes = 16 << 20;
-  runApp(const ProviderScope(child: RecessApp()));
+  SharedPreferences? prefs;
+  try {
+    prefs = await SharedPreferences.getInstance();
+  } catch (_) {
+    // 平台通道异常时退回异步加载与默认值，不阻塞首帧启动。
+  }
+  runApp(
+    ProviderScope(
+      overrides: [
+        if (prefs != null)
+          initialSharedPreferencesProvider.overrideWithValue(prefs),
+      ],
+      child: const RecessApp(),
+    ),
+  );
 }
 
 class RecessApp extends ConsumerWidget {
@@ -120,8 +132,6 @@ class _AppEffectsState extends ConsumerState<_AppEffects>
     // 首次访问时取出小组件与通知服务（懒加载，失败静默）。
     _service ??= ref.read(widgetServiceProvider);
     _notificationService ??= ref.read(notificationServiceProvider);
-    // 尽早同步用户持久化的触感开关，且仅订阅不触发整棵根壳层重建。
-    ref.listen(hapticsEnabledProvider, (_, __) {});
 
     // 任一与「今日课程 / 提醒」相关的数据变化，都触发一次防抖同步。
     ref.listen(activeSemesterProvider, (_, __) => _onDataChanged());

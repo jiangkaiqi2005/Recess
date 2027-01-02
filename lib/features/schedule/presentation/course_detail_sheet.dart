@@ -29,7 +29,7 @@ import 'package:recess/features/course/presentation/course_platform_display.dart
 import 'package:recess/features/schedule/domain/course_detail_motion.dart';
 import 'package:recess/features/schedule/presentation/schedule_anchor_registry.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
-import 'package:recess/features/settings/application/course_palette_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 /// 弹出课程详情（网格卡片原地变形长大；搜索/无来源场景使用 0.96 -> 1 整体等比缩放淡入）。

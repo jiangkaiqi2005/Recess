@@ -13,7 +13,7 @@ import 'package:recess/features/course/application/course_form_provider.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/course_palette_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 const double _miniGridHeight = 152.0;

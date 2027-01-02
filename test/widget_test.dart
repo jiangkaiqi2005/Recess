@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/theme_mode_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/main.dart';
 
 void main() {
@@ -67,16 +67,16 @@ void main() {
       await checkTheme(Brightness.light);
       platform.platformBrightnessTestValue = Brightness.dark;
       await checkTheme(Brightness.dark);
-      final modes = container.read(themeModeProvider.notifier);
-      await modes.setThemeMode(ThemeMode.light);
+      final prefs = container.read(appPreferencesProvider.notifier);
+      await prefs.setThemeMode(ThemeMode.light);
       await checkTheme(Brightness.light);
       platform.platformBrightnessTestValue = Brightness.light;
-      await modes.setThemeMode(ThemeMode.dark);
+      await prefs.setThemeMode(ThemeMode.dark);
       await checkTheme(Brightness.dark);
-      container.invalidate(themeModeProvider);
+      container.invalidate(appPreferencesProvider);
       await checkTheme(Brightness.dark);
       await container
-          .read(themeModeProvider.notifier)
+          .read(appPreferencesProvider.notifier)
           .setThemeMode(ThemeMode.system);
       await checkTheme(Brightness.light);
     } finally {

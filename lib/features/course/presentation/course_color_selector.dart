@@ -7,7 +7,7 @@ import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
 import 'package:recess/features/course/application/course_form_provider.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
-import 'package:recess/features/settings/application/course_palette_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 
 /// 8 色点 + 右侧当前色名（紧邻大号无框课程名下方）。
 class CourseColorSelector extends ConsumerWidget {

@@ -8,7 +8,7 @@ import 'package:recess/core/models/semester.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/current_time_line_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/domain/section_time.dart';
 
 void main() {
@@ -233,16 +233,16 @@ void main() {
 
     // 仅开启今日页当前时刻线：整周视图仍保持隐藏。
     await container
-        .read(currentTimeLineSettingsProvider.notifier)
-        .setShowInDayView(true);
+        .read(appPreferencesProvider.notifier)
+        .setShowDayCurrentTimeLine(true);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
     expect(find.byKey(const ValueKey('course-ongoing-c1')), findsOneWidget);
 
     // 开启课表页当前时刻线：当前周展示当前时刻细线，非当前周仍不展示。
     await container
-        .read(currentTimeLineSettingsProvider.notifier)
-        .setShowInWeekView(true);
+        .read(appPreferencesProvider.notifier)
+        .setShowWeekCurrentTimeLine(true);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
     expect(find.byKey(const ValueKey('course-ongoing-c1')), findsOneWidget);

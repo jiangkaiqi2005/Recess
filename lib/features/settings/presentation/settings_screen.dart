@@ -12,13 +12,9 @@ import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/core/widgets/fluid_bottom_sheet.dart';
 import 'package:recess/data/repositories/backup_repository.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
-import 'package:recess/features/notification/application/reminder_settings_provider.dart';
 import 'package:recess/features/update/application/app_update_controller.dart';
 import 'package:recess/features/update/presentation/update_dialog.dart';
-import '../application/course_palette_provider.dart';
-import '../application/current_time_line_provider.dart';
-import '../application/haptics_settings_provider.dart';
-import '../application/theme_mode_provider.dart';
+import '../application/app_preferences_provider.dart';
 import 'section_time_editor.dart';
 import '../application/backup_service.dart';
 
@@ -36,11 +32,8 @@ class SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(themeModeProvider);
-    final paletteStyle = ref.watch(coursePaletteStyleProvider);
-    final hapticsEnabled = ref.watch(hapticsEnabledProvider);
-    final timeLineSettings = ref.watch(currentTimeLineSettingsProvider);
-    final reminder = ref.watch(reminderSettingsProvider);
+    final prefs = ref.watch(appPreferencesProvider);
+    final prefsNotifier = ref.read(appPreferencesProvider.notifier);
     final appUpdate = ref.watch(appUpdateControllerProvider);
     return Scaffold(
       appBar: AppBar(
@@ -55,17 +48,17 @@ class SettingsScreen extends ConsumerWidget {
           // ── 外观与交互 ──
           const _SectionHeader('外观与交互'),
           _AppearanceCard(
-            mode: mode,
+            mode: prefs.themeMode,
             onChanged: (next) {
               AppHaptics.tick();
-              ref.read(themeModeProvider.notifier).setThemeMode(next);
+              prefsNotifier.setThemeMode(next);
             },
           ),
           _CoursePaletteCard(
-            style: paletteStyle,
+            style: prefs.coursePalette,
             onChanged: (next) {
               AppHaptics.tick();
-              ref.read(coursePaletteStyleProvider.notifier).setStyle(next);
+              prefsNotifier.setCoursePalette(next);
             },
           ),
           SwitchListTile(
@@ -73,11 +66,9 @@ class SettingsScreen extends ConsumerWidget {
             secondary: const Icon(Icons.vibration_outlined),
             title: const Text('触感反馈'),
             subtitle: const Text('翻周、点按与菜单扫选时提供细腻线性马达震动'),
-            value: hapticsEnabled,
+            value: prefs.hapticsEnabled,
             onChanged: (enabled) async {
-              await ref
-                  .read(hapticsEnabledProvider.notifier)
-                  .setEnabled(enabled);
+              await prefsNotifier.setHapticsEnabled(enabled);
               if (enabled) AppHaptics.press();
             },
           ),
@@ -86,12 +77,10 @@ class SettingsScreen extends ConsumerWidget {
             secondary: const Icon(Icons.view_week_outlined),
             title: const Text('课表页当前时刻线'),
             subtitle: const Text('在整周课表当前周今天位置显示当前时刻细线'),
-            value: timeLineSettings.showInWeekView,
+            value: prefs.currentTimeLine.showInWeekView,
             onChanged: (enabled) async {
               AppHaptics.press();
-              await ref
-                  .read(currentTimeLineSettingsProvider.notifier)
-                  .setShowInWeekView(enabled);
+              await prefsNotifier.setShowWeekCurrentTimeLine(enabled);
             },
           ),
           SwitchListTile(
@@ -99,12 +88,10 @@ class SettingsScreen extends ConsumerWidget {
             secondary: const Icon(Icons.today_outlined),
             title: const Text('今日页当前时刻线'),
             subtitle: const Text('在单日视图今天位置显示当前时刻细线与时刻标签'),
-            value: timeLineSettings.showInDayView,
+            value: prefs.currentTimeLine.showInDayView,
             onChanged: (enabled) async {
               AppHaptics.press();
-              await ref
-                  .read(currentTimeLineSettingsProvider.notifier)
-                  .setShowInDayView(enabled);
+              await prefsNotifier.setShowDayCurrentTimeLine(enabled);
             },
           ),
           const Divider(height: 1),
@@ -133,17 +120,15 @@ class SettingsScreen extends ConsumerWidget {
             secondary: const Icon(Icons.notifications_active_outlined),
             title: const Text('课前提醒'),
             subtitle: const Text('在每节课开始前几分钟提醒你'),
-            value: reminder.enabled,
+            value: prefs.reminder.enabled,
             onChanged: (enabled) => _toggleReminder(context, ref, enabled),
           ),
-          if (reminder.enabled)
+          if (prefs.reminder.enabled)
             _ReminderLeadPicker(
-              leadMinutes: reminder.leadMinutes,
+              leadMinutes: prefs.reminder.leadMinutes,
               onChanged: (minutes) {
                 AppHaptics.tick();
-                ref
-                    .read(reminderSettingsProvider.notifier)
-                    .setLeadMinutes(minutes);
+                prefsNotifier.setReminderLeadMinutes(minutes);
               },
             ),
           const Divider(height: 1),
@@ -249,7 +234,7 @@ class SettingsScreen extends ConsumerWidget {
       }
     }
     AppHaptics.press();
-    await ref.read(reminderSettingsProvider.notifier).setEnabled(enabled);
+    await ref.read(appPreferencesProvider.notifier).setReminderEnabled(enabled);
   }
 
   String _updateSubtitle(AppUpdateState state) => switch (state.status) {

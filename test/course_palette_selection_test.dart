@@ -24,7 +24,7 @@ import 'package:recess/features/schedule/presentation/course_detail_sheet.dart';
 import 'package:recess/features/schedule/presentation/course_search_delegate.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/course_palette_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 import 'package:recess/features/settings/presentation/settings_screen.dart';
 import 'package:recess/features/widget/application/widget_service.dart';
@@ -111,69 +111,6 @@ void main() {
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
-  });
-
-  group('CoursePaletteStyleNotifier 持久化', () {
-    test(
-      '默认 classic；setStyle(nippon) 写入 prefs 且新实例可恢复；未知值保持 classic',
-      () async {
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        await pumpEventQueue();
-        expect(
-          container.read(coursePaletteStyleProvider),
-          CoursePaletteStyle.classic,
-        );
-
-        await container
-            .read(coursePaletteStyleProvider.notifier)
-            .setStyle(CoursePaletteStyle.nippon);
-        expect(
-          container.read(coursePaletteStyleProvider),
-          CoursePaletteStyle.nippon,
-        );
-        final prefs = await SharedPreferences.getInstance();
-        expect(prefs.getString('course_palette'), 'nippon');
-
-        // 同一持久化存储下新 notifier 实例可恢复 nippon。
-        final restored = CoursePaletteStyleNotifier();
-        addTearDown(restored.dispose);
-        await pumpEventQueue();
-        expect(restored.state, CoursePaletteStyle.nippon);
-
-        // 未知持久化值保持 classic。
-        await prefs.setString('course_palette', 'mystery');
-        final unknown = CoursePaletteStyleNotifier();
-        addTearDown(unknown.dispose);
-        await pumpEventQueue();
-        expect(unknown.state, CoursePaletteStyle.classic);
-
-        await restored.setStyle(CoursePaletteStyle.classic);
-        expect(prefs.getString('course_palette'), 'classic');
-      },
-    );
-
-    test('_load() 完成前 dispose 不抛出 StateError', () async {
-      SharedPreferences.setMockInitialValues({'course_palette': 'nippon'});
-      final notifier = CoursePaletteStyleNotifier();
-      notifier.dispose();
-      await pumpEventQueue();
-    });
-
-    test('构造后立即 setStyle(classic) 不被延迟的 _load() 覆盖', () async {
-      SharedPreferences.setMockInitialValues({'course_palette': 'nippon'});
-      final notifier = CoursePaletteStyleNotifier();
-      addTearDown(notifier.dispose);
-
-      final writeFuture = notifier.setStyle(CoursePaletteStyle.classic);
-      expect(notifier.state, CoursePaletteStyle.classic);
-      await writeFuture;
-      await pumpEventQueue();
-
-      expect(notifier.state, CoursePaletteStyle.classic);
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString('course_palette'), 'classic');
-    });
   });
 
   group('冻结色板与解析规则', () {
@@ -490,15 +427,15 @@ void main() {
       expect(fullWeekBarColor(), const Color(0xFF4399F1));
 
       await container
-          .read(coursePaletteStyleProvider.notifier)
-          .setStyle(CoursePaletteStyle.nippon);
+          .read(appPreferencesProvider.notifier)
+          .setCoursePalette(CoursePaletteStyle.nippon);
       await tester.pumpAndSettle();
       expect(cardDecoration(tester).color, const Color(0xFF40709D));
       expect(fullWeekBarColor(), const Color(0xFF40709D));
 
       await container
-          .read(coursePaletteStyleProvider.notifier)
-          .setStyle(CoursePaletteStyle.classic);
+          .read(appPreferencesProvider.notifier)
+          .setCoursePalette(CoursePaletteStyle.classic);
       await tester.pumpAndSettle();
       expect(cardDecoration(tester).color, const Color(0xFF4399F1));
       expect(fullWeekBarColor(), const Color(0xFF4399F1));
@@ -541,8 +478,8 @@ void main() {
       expect(items.first['color'], 0xFF4399F1);
 
       await container
-          .read(coursePaletteStyleProvider.notifier)
-          .setStyle(CoursePaletteStyle.nippon);
+          .read(appPreferencesProvider.notifier)
+          .setCoursePalette(CoursePaletteStyle.nippon);
       await service.updateWidget();
       items =
           (jsonDecode(saved['occurrences'] as String) as List)
@@ -714,8 +651,8 @@ void main() {
         );
         addTearDown(container.dispose);
         await container
-            .read(coursePaletteStyleProvider.notifier)
-            .setStyle(CoursePaletteStyle.nippon);
+            .read(appPreferencesProvider.notifier)
+            .setCoursePalette(CoursePaletteStyle.nippon);
 
         await tester.pumpWidget(
           UncontrolledProviderScope(
@@ -827,8 +764,8 @@ void main() {
       );
       addTearDown(container.dispose);
       await container
-          .read(coursePaletteStyleProvider.notifier)
-          .setStyle(CoursePaletteStyle.nippon);
+          .read(appPreferencesProvider.notifier)
+          .setCoursePalette(CoursePaletteStyle.nippon);
 
       await tester.pumpWidget(
         UncontrolledProviderScope(

@@ -20,7 +20,7 @@ import 'package:recess/features/schedule/presentation/schedule_bottom_bar.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/course_palette_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -105,9 +105,7 @@ void main() {
           selectedWeekProvider.overrideWith(
             (ref) => SelectedWeekNotifier(ref, now: () => today),
           ),
-          coursePaletteStyleProvider.overrideWith(
-            (_) => _FixedPaletteNotifier(palette),
-          ),
+          coursePaletteStyleProvider.overrideWithValue(palette),
           scheduleCoursesProvider.overrideWith((_) => Stream.value(courses)),
           scheduleFullWeekCoursesProvider.overrideWith(
             (_) => Stream.value(const []),
@@ -317,10 +315,4 @@ void main() {
       }
     }
   });
-}
-
-class _FixedPaletteNotifier extends CoursePaletteStyleNotifier {
-  _FixedPaletteNotifier(CoursePaletteStyle style) {
-    state = style;
-  }
 }

@@ -16,8 +16,8 @@ import 'package:recess/core/models/semester.dart';
 import 'package:recess/features/course/application/course_platforms_provider.dart';
 import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/backup_service.dart';
-import 'package:recess/features/settings/application/haptics_settings_provider.dart';
 import 'package:recess/features/settings/presentation/section_time_editor.dart';
 import 'package:recess/features/settings/presentation/settings_screen.dart';
 import 'package:recess/features/update/application/app_update_controller.dart';
@@ -507,8 +507,8 @@ void main() {
         .pop();
     await tester.pumpAndSettle();
     await harness.container
-        .read(hapticsEnabledProvider.notifier)
-        .setEnabled(true);
+        .read(appPreferencesProvider.notifier)
+        .setHapticsEnabled(true);
     await tester.pumpAndSettle();
     expect(AppHaptics.enabled, isTrue);
 

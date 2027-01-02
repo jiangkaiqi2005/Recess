@@ -19,7 +19,7 @@ import 'package:recess/features/schedule/presentation/schedule_screen.dart';
 import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_mutations.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/current_time_line_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/domain/section_time.dart';
 
 void main() {
@@ -1522,8 +1522,7 @@ void main() {
         courses: courses,
         indicatorProgress: progress,
       );
-      final notifier =
-          container.read(currentTimeLineSettingsProvider.notifier);
+      final notifier = container.read(appPreferencesProvider.notifier);
 
       // 1. 默认 (false, false)：整周与单日均不显示当前时刻细线，但正在上课标记与紧凑星期条完整保留。
       expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
@@ -1547,7 +1546,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 2. 仅开启课表页 (true, false)：整周显示，放大到单日平滑淡出并卸载。
-      await notifier.setShowInWeekView(true);
+      await notifier.setShowWeekCurrentTimeLine(true);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
       expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
@@ -1578,8 +1577,8 @@ void main() {
       expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
 
       // 3. 仅开启今日页 (false, true)：整周隐藏，放大到今日平滑淡入横贯细线与 10:20 时刻标签，切非今天隐藏。
-      await notifier.setShowInWeekView(false);
-      await notifier.setShowInDayView(true);
+      await notifier.setShowWeekCurrentTimeLine(false);
+      await notifier.setShowDayCurrentTimeLine(true);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('week-view-now-indicator')), findsNothing);
       expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
@@ -1628,7 +1627,7 @@ void main() {
       expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);
 
       // 4. 两项同时开启 (true, true)：整周、缩放中途与今日单日均连续呈现。
-      await notifier.setShowInWeekView(true);
+      await notifier.setShowWeekCurrentTimeLine(true);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('week-view-now-indicator')), findsOneWidget);
       expect(find.byKey(const Key('week-view-now-time-label')), findsNothing);

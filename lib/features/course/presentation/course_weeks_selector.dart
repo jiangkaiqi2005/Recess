@@ -8,7 +8,7 @@ import 'package:recess/core/theme/app_theme.dart';
 import 'package:recess/features/course/application/course_form_provider.dart';
 import 'package:recess/features/course/domain/course_edit_helpers.dart';
 import 'package:recess/features/semester/application/semester_providers.dart';
-import 'package:recess/features/settings/application/course_palette_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 
 /// 上课周次卡片（默认展开、可折叠）：单行 5 等分快捷条 + 6 列连续融合色带，
 /// 保留点击切换与横向滑动 / 长按拖动连续涂抹勾选及刻度触感。

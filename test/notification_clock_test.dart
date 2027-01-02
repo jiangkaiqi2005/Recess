@@ -11,7 +11,7 @@ import 'package:recess/core/models/semester.dart';
 import 'package:recess/data/app_database.dart' as db;
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/notification/application/notification_service.dart';
-import 'package:recess/features/notification/application/reminder_settings_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 void main() {
@@ -69,9 +69,9 @@ void main() {
             useExplicitTimes: true,
           ),
         );
-    final settings = container.read(reminderSettingsProvider.notifier);
-    await settings.setEnabled(true);
-    await settings.setLeadMinutes(10);
+    final settings = container.read(appPreferencesProvider.notifier);
+    await settings.setReminderEnabled(true);
+    await settings.setReminderLeadMinutes(10);
     final sections = container.read(sectionTimesProvider.notifier);
     await sections.setSectionStart(6, '14:25');
     await sections.setSectionStart(9, '17:20');

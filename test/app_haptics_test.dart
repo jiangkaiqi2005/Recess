@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:recess/core/haptics/app_haptics.dart';
-import 'package:recess/features/settings/application/haptics_settings_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -217,7 +217,7 @@ void main() {
     expect(container.read(hapticsEnabledProvider), isFalse);
     expect(AppHaptics.enabled, isFalse);
 
-    await container.read(hapticsEnabledProvider.notifier).setEnabled(true);
+    await container.read(appPreferencesProvider.notifier).setHapticsEnabled(true);
     expect(container.read(hapticsEnabledProvider), isTrue);
     expect(AppHaptics.enabled, isTrue);
 

@@ -4,7 +4,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'package:recess/data/providers/database_providers.dart';
 import 'package:recess/features/notification/application/reminder_scheduler.dart';
-import 'package:recess/features/notification/application/reminder_settings_provider.dart';
+import 'package:recess/features/settings/application/app_preferences_provider.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
 
 /// 课前提醒的原生封装。
