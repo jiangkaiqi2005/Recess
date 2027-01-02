@@ -114,6 +114,41 @@ final class CourseSaveInvalid extends CourseSaveResult {
   int get hashCode => reason.hashCode;
 }
 
+/// 迷你课表卡片订阅的等值切片：排除 `teacher`/`notes` 等非视觉字段，
+/// 使输入教师或备注时迷你课表保持零重建，并集中冲突检测。
+class CourseMiniTimetableData {
+  final Course previewCourse;
+  final List<Course> peers;
+  final int totalWeeks;
+  final bool fullWeek;
+
+  const CourseMiniTimetableData({
+    required this.previewCourse,
+    required this.peers,
+    required this.totalWeeks,
+    required this.fullWeek,
+  });
+
+  List<Course> get conflicts => findConflictingCourses(
+    draft: previewCourse,
+    peers: peers,
+    fullWeek: fullWeek,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CourseMiniTimetableData &&
+          previewCourse == other.previewCourse &&
+          identical(peers, other.peers) &&
+          totalWeeks == other.totalWeeks &&
+          fullWeek == other.fullWeek;
+
+  @override
+  int get hashCode =>
+      Object.hash(previewCourse, identityHashCode(peers), totalWeeks, fullWeek);
+}
+
 /// 课程编辑会话的不可变聚合状态（课程草稿、初始快照、课程平台、同学期参照课与总周数）。
 class CourseEditState {
   final CourseEditTarget target;
@@ -136,7 +171,6 @@ class CourseEditState {
 
   bool get isEdit => target.isEdit;
   bool get isFullWeek => target.isFullWeek;
-  bool get isCopy => target.isCopy;
 
   bool get hasUnsavedChanges => hasUnsavedCourseChanges(
     draft: draft,
@@ -145,8 +179,22 @@ class CourseEditState {
     initialPlatforms: initialPlatforms,
   );
 
-  List<Course> get conflicts =>
-      findConflictingCourses(draft: draft, peers: peers, fullWeek: isFullWeek);
+  CourseMiniTimetableData get miniTimetableData => CourseMiniTimetableData(
+    previewCourse: Course(
+      id: draft.id,
+      semesterId: draft.semesterId,
+      name: draft.name,
+      location: draft.location,
+      dayOfWeek: draft.dayOfWeek,
+      startSection: draft.startSection,
+      endSection: draft.endSection,
+      weeks: draft.weeks,
+      colorValue: draft.colorValue,
+    ),
+    peers: peers,
+    totalWeeks: totalWeeks,
+    fullWeek: isFullWeek,
+  );
 
   CourseEditState copyWith({Course? draft, List<CoursePlatform>? platforms}) =>
       CourseEditState(
@@ -169,17 +217,29 @@ final courseEditSessionProvider = AsyncNotifierProvider.autoDispose
 
 class CourseEditSessionNotifier
     extends AutoDisposeFamilyAsyncNotifier<CourseEditState, CourseEditTarget> {
-  bool _disposed = false;
+  /// 单调代际号：防止 `ref.invalidate` 复用同一 notifier 实例时旧 build / 旧 setName 串写。
+  int _generation = 0;
+  int _resolveToken = 0;
+  Future<void>? _pendingNameResolve;
   String _semesterId = '';
   String? _originalName;
   String? _currentPlatformName;
+  String? _platformsForName;
   final CoursePlatformGroups _platformDrafts = {};
 
   @override
   Future<CourseEditState> build(CourseEditTarget arg) async {
-    _disposed = false;
+    final gen = ++_generation;
+    _resolveToken++;
+    _pendingNameResolve = null;
     _platformDrafts.clear();
-    ref.onDispose(() => _disposed = true);
+    _semesterId = '';
+    _originalName = null;
+    _currentPlatformName = null;
+    _platformsForName = null;
+    ref.onDispose(() {
+      if (_generation == gen) _generation++;
+    });
 
     final courseRepo = ref.watch(courseRepositoryProvider);
     final fullWeekRepo = ref.watch(fullWeekCourseRepositoryProvider);
@@ -195,23 +255,28 @@ class CourseEditSessionNotifier
       totalWeeks: totalWeeks,
     );
 
-    _semesterId = initialCourse.semesterId;
-    _originalName = initialCourse.id.isEmpty ? null : initialCourse.name.trim();
-    _currentPlatformName = initialCourse.name.trim();
+    final semesterId = initialCourse.semesterId;
+    final originalName =
+        initialCourse.id.isEmpty ? null : initialCourse.name.trim();
+    final initialName = initialCourse.name.trim();
 
     // 整周课没有课程平台入口；普通课在发射数据前同步水合初始平台，消除基线竞态。
     final initialPlatforms =
         arg.isFullWeek
             ? const <CoursePlatform>[]
             : List<CoursePlatform>.unmodifiable(
-              await _resolvePlatforms(_currentPlatformName!),
+              (await _resolvePlatforms(
+                initialName,
+                semesterId: semesterId,
+                originalName: originalName,
+              )).platforms,
             );
 
     // 整周课与普通课分表存储，整周课模式不按 id 过滤普通课以避免跨表 ID 碰撞。
     final allPeers =
-        initialCourse.semesterId.isEmpty
+        semesterId.isEmpty
             ? const <Course>[]
-            : await courseRepo.getCourses(initialCourse.semesterId);
+            : await courseRepo.getCourses(semesterId);
     final peers = List<Course>.unmodifiable(
       (arg.isFullWeek || initialCourse.id.isEmpty)
           ? allPeers
@@ -220,6 +285,13 @@ class CourseEditSessionNotifier
               if (p.id != initialCourse.id) p,
           ],
     );
+
+    if (gen == _generation) {
+      _semesterId = semesterId;
+      _originalName = originalName;
+      _currentPlatformName = initialName;
+      _platformsForName = initialName;
+    }
 
     return CourseEditState(
       target: arg,
@@ -286,40 +358,70 @@ class CourseEditSessionNotifier
   }
 
   /// 更新课程名，并同步切换「当前课程名」对应的课程平台草稿。
-  Future<void> setName(String v) async {
+  Future<void> setName(String v) {
     final current = state.valueOrNull;
-    if (current == null) return;
+    if (current == null) return Future.value();
     final updatedDraft = current.draft.copyWith(name: v);
     if (current.isFullWeek) {
       state = AsyncData(current.copyWith(draft: updatedDraft));
-      return;
+      return Future.value();
     }
     final trimmed = v.trim();
     if (trimmed == _currentPlatformName) {
       state = AsyncData(current.copyWith(draft: updatedDraft));
-      return;
+      return _pendingNameResolve ?? Future.value();
     }
+    final gen = _generation;
+    final token = ++_resolveToken;
     _currentPlatformName = trimmed;
     final cachedDraft = _platformDrafts[trimmed];
     if (cachedDraft != null) {
+      _pendingNameResolve = null;
+      _platformsForName = trimmed;
       state = AsyncData(
         current.copyWith(draft: updatedDraft, platforms: cachedDraft),
       );
-      return;
+      return Future.value();
     }
     state = AsyncData(current.copyWith(draft: updatedDraft));
-    final resolved = await _resolvePlatforms(trimmed);
-    // 只采用最新名字的结果；解析期间用户已对该名字做了改动则不覆盖。
-    if (_disposed || _currentPlatformName != trimmed) return;
-    final latest = state.valueOrNull;
-    if (latest == null) return;
-    state = AsyncData(
-      latest.copyWith(
-        platforms: List<CoursePlatform>.unmodifiable(
-          _platformDrafts[trimmed] ?? resolved,
+    final future = _resolveAndApplyPlatforms(trimmed, gen: gen, token: token);
+    _pendingNameResolve = future;
+    return future;
+  }
+
+  Future<void> _resolveAndApplyPlatforms(
+    String trimmed, {
+    required int gen,
+    required int token,
+  }) async {
+    try {
+      final resolved = await _resolvePlatforms(
+        trimmed,
+        semesterId: _semesterId,
+        originalName: _originalName,
+      );
+      // 只采用当前代际且最新名字的结果；解析期间已被改名或用户手动改动则丢弃。
+      if (gen != _generation || token != _resolveToken) return;
+      final latest = state.valueOrNull;
+      if (latest == null) return;
+      if (resolved.inheritedDraft) {
+        _platformDrafts[trimmed] ??= resolved.platforms;
+      }
+      _platformsForName = trimmed;
+      state = AsyncData(
+        latest.copyWith(
+          platforms: List<CoursePlatform>.unmodifiable(
+            _platformDrafts[trimmed] ?? resolved.platforms,
+          ),
         ),
-      ),
-    );
+      );
+    } catch (_) {
+      // 键入过程中的后台查询异常静默忽略，避免未捕获异步错误中断输入。
+    } finally {
+      if (gen == _generation && token == _resolveToken) {
+        _pendingNameResolve = null;
+      }
+    }
   }
 
   void setTeacher(String v) =>
@@ -369,23 +471,33 @@ class CourseEditSessionNotifier
     });
   }
 
-  void setAllWeeks(List<int> all) =>
-      _updateDraft((c) => c.copyWith(weeks: [...all]..sort()));
+  int get _sessionTotalWeeks => state.valueOrNull?.totalWeeks ?? 18;
+
+  void setAllWeeks([List<int>? all]) {
+    final weeks =
+        all == null
+            ? List.generate(_sessionTotalWeeks, (i) => i + 1)
+            : ([...all]..sort());
+    _updateDraft((c) => c.copyWith(weeks: weeks));
+  }
 
   void clearWeeks() => _updateDraft((c) => c.copyWith(weeks: const []));
 
-  void setOddWeeks(int maxWeek) => _setAlternateWeeks(1, maxWeek);
+  void setOddWeeks([int? maxWeek]) =>
+      _setAlternateWeeks(1, maxWeek ?? _sessionTotalWeeks);
 
-  void setEvenWeeks(int maxWeek) => _setAlternateWeeks(2, maxWeek);
+  void setEvenWeeks([int? maxWeek]) =>
+      _setAlternateWeeks(2, maxWeek ?? _sessionTotalWeeks);
 
   void _setAlternateWeeks(int first, int last) => _updateDraft(
     (c) => c.copyWith(weeks: [for (var w = first; w <= last; w += 2) w]),
   );
 
-  void invertWeeks(int maxWeek) => _updateDraft((c) {
+  void invertWeeks([int? maxWeek]) => _updateDraft((c) {
+    final limit = maxWeek ?? _sessionTotalWeeks;
     final current = {...c.weeks};
     final inverted = [
-      for (var i = 1; i <= maxWeek; i++)
+      for (var i = 1; i <= limit; i++)
         if (!current.contains(i)) i,
     ];
     return c.copyWith(weeks: inverted);
@@ -407,16 +519,29 @@ class CourseEditSessionNotifier
   ) {
     final current = state.valueOrNull;
     if (current == null || current.isFullWeek) return;
-    final next = List<CoursePlatform>.unmodifiable(
-      transform(current.platforms),
-    );
     final name = _currentPlatformName;
+    // 若改名后的后台平台解析仍在途，以目标名草稿（或空列表）为基线，
+    // 不把旧课程名的平台误复制到新课程名下，并废止该在途解析。
+    final base =
+        name != _platformsForName
+            ? (_platformDrafts[name] ?? const <CoursePlatform>[])
+            : current.platforms;
+    final next = List<CoursePlatform>.unmodifiable(transform(base));
+    _resolveToken++;
+    _pendingNameResolve = null;
+    _platformsForName = name;
     if (name != null) _platformDrafts[name] = next;
     state = AsyncData(current.copyWith(platforms: next));
   }
 
   /// 校验并事务保存课程（普通课含课程平台迁移/写入、同名变色同步），返回结构化结果。
   Future<CourseSaveResult> save() async {
+    final gen = _generation;
+    // 等待在途的改名平台解析完成，避免改名后立刻保存丢失原名下的未保存平台草稿。
+    await _pendingNameResolve;
+    if (gen != _generation) {
+      return const CourseSaveInvalid(CourseSaveValidationError.missingName);
+    }
     final current = state.valueOrNull;
     if (current == null) {
       return const CourseSaveInvalid(CourseSaveValidationError.missingName);
@@ -493,24 +618,32 @@ class CourseEditSessionNotifier
     return true;
   }
 
-  Future<List<CoursePlatform>> _resolvePlatforms(String name) async {
+  Future<({List<CoursePlatform> platforms, bool inheritedDraft})>
+  _resolvePlatforms(
+    String name, {
+    required String semesterId,
+    required String? originalName,
+  }) async {
     final draft = _platformDrafts[name];
-    if (draft != null) return draft;
-    if (_semesterId.isEmpty || name.isEmpty) return const [];
+    if (draft != null) return (platforms: draft, inheritedDraft: false);
+    if (semesterId.isEmpty || name.isEmpty) {
+      return (platforms: const <CoursePlatform>[], inheritedDraft: false);
+    }
     final platformRepo = ref.read(coursePlatformRepositoryProvider);
-    final own = await platformRepo.getPlatforms(_semesterId, name);
-    if (own.isNotEmpty) return own;
-    final original = _originalName;
-    if (original == null || original.isEmpty || original == name) {
-      return const [];
+    final own = await platformRepo.getPlatforms(semesterId, name);
+    if (own.isNotEmpty) return (platforms: own, inheritedDraft: false);
+    if (originalName == null || originalName.isEmpty || originalName == name) {
+      return (platforms: const <CoursePlatform>[], inheritedDraft: false);
     }
-    // 改名到空名下：保存时原名下的平台会迁移过来。原名有草稿时草稿随名字
-    // 一起带过来，并记为新名的草稿，保证保存时写入的正是用户看到的列表。
-    final originalDraft = _platformDrafts[original];
+    // 改名到空名下：保存时原名下的平台会迁移过来。原名有草稿时由调用方在确认
+    // 未过期后再记为新名草稿，避免过期解析污染 _platformDrafts。
+    final originalDraft = _platformDrafts[originalName];
     if (originalDraft != null) {
-      _platformDrafts[name] = originalDraft;
-      return originalDraft;
+      return (platforms: originalDraft, inheritedDraft: true);
     }
-    return platformRepo.getPlatforms(_semesterId, original);
+    return (
+      platforms: await platformRepo.getPlatforms(semesterId, originalName),
+      inheritedDraft: false,
+    );
   }
 }

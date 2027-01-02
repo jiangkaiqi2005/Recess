@@ -172,15 +172,21 @@ enum _PrefField {
 
 /// 统一管理应用标量偏好的同步/异步水合、按字段防覆盖保护、串行写盘队列与触感同步。
 class AppPreferencesNotifier extends StateNotifier<AppPreferences> {
+  final SharedPreferences? _initialPrefs;
+  final Future<SharedPreferences> Function() _loadPrefs;
   final Set<_PrefField> _dirty = <_PrefField>{};
   Future<void> _pendingWrite = Future.value();
 
-  AppPreferencesNotifier({SharedPreferences? initialPrefs})
-    : super(
-        initialPrefs == null
-            ? const AppPreferences()
-            : _decodeAll(initialPrefs),
-      ) {
+  AppPreferencesNotifier({
+    SharedPreferences? initialPrefs,
+    Future<SharedPreferences> Function()? loadPrefs,
+  }) : _initialPrefs = initialPrefs,
+       _loadPrefs = loadPrefs ?? SharedPreferences.getInstance,
+       super(
+         initialPrefs == null
+             ? const AppPreferences()
+             : _decodeAll(initialPrefs),
+       ) {
     AppHaptics.enabled = state.hapticsEnabled;
     if (initialPrefs == null) {
       _load();
@@ -220,7 +226,13 @@ class AppPreferencesNotifier extends StateNotifier<AppPreferences> {
   );
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
+    final SharedPreferences prefs;
+    try {
+      prefs = await _loadPrefs();
+    } catch (_) {
+      // 平台通道异常时静默保留默认值，不向根 Zone 抛出未捕获异常。
+      return;
+    }
     if (!mounted) return;
     final loaded = _decodeAll(prefs);
     final next = AppPreferences(
@@ -331,7 +343,7 @@ class AppPreferencesNotifier extends StateNotifier<AppPreferences> {
     _dirty.add(field);
     state = update(state);
     final operation = _pendingWrite.then((_) async {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = _initialPrefs ?? await _loadPrefs();
       await write(prefs);
     });
     // 错误仍由本次调用返回，但不阻塞后续合法切换写入。

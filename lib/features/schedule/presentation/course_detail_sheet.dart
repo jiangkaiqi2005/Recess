@@ -591,7 +591,7 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
     jump();
   }
 
-  void _openEditRoute(BuildContext context, String editExtra) {
+  void _openEditRoute(BuildContext context, CourseEditTarget target) {
     if (!mounted || !widget.route.isCurrent || _actionInFlight) return;
     _actionInFlight = true;
     final theme = Theme.of(context);
@@ -638,7 +638,7 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
 
     final router = widget.route.router ?? GoRouter.maybeOf(context);
     widget.route.dismissImmediately();
-    router?.push('/course/edit', extra: editExtra);
+    router?.push('/course/edit', extra: target.toRouteExtra());
   }
 
   @override
@@ -692,15 +692,11 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
           widget.route.onJumpToWeek == null ? null : _handleJumpToWeek,
       onEdit: () => _openEditRoute(
         context,
-        (course is FullWeekCourse
-                ? CourseEditTarget.editFullWeek(course.id)
-                : CourseEditTarget.edit(course.id))
-            .toRouteExtra()!,
+        course is FullWeekCourse
+            ? CourseEditTarget.editFullWeek(course.id)
+            : CourseEditTarget.edit(course.id),
       ),
-      onCopy: () => _openEditRoute(
-        context,
-        CourseEditTarget.copy(course.id).toRouteExtra()!,
-      ),
+      onCopy: () => _openEditRoute(context, CourseEditTarget.copy(course.id)),
     );
 
     final Widget? narrowPreview = hasOrigin

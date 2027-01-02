@@ -80,7 +80,7 @@ class HapticThrottle {
 class AppHaptics {
   AppHaptics._();
 
-  /// 由 `hapticsEnabledProvider` 同步控制；关闭时全部静默。
+  /// 由 `appPreferencesProvider` / `hapticsEnabledProvider` 同步控制；关闭时全部静默。
   static bool enabled = true;
 
   static final HapticThrottle _throttle = HapticThrottle();

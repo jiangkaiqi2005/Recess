@@ -22,7 +22,8 @@ class CourseEditScreen extends ConsumerWidget {
   final String? courseId;
   final CourseEditTarget? target;
 
-  const CourseEditScreen({super.key, this.courseId, this.target});
+  const CourseEditScreen({super.key, this.courseId, this.target})
+    : assert(courseId == null || target == null, '不能同时传入 courseId 与 target');
 
   CourseEditTarget get _effectiveTarget =>
       target ?? CourseEditTarget.fromRouteExtra(courseId);

@@ -25,65 +25,28 @@ class CourseMiniTimetableCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // 仅订阅影响迷你课表与冲突条的切片字段，避免输入教师/备注触发重建。
-    final (
-      id,
-      semesterId,
-      name,
-      location,
-      dayOfWeek,
-      startSection,
-      endSection,
-      weeks,
-      colorValue,
-      otherPeers,
-      totalWeeks,
-      fullWeek,
-    ) = ref.watch(
-      courseEditSessionProvider(target).select((async) {
-        final s = async.requireValue;
-        final c = s.draft;
-        return (
-          c.id,
-          c.semesterId,
-          c.name,
-          c.location,
-          c.dayOfWeek,
-          c.startSection,
-          c.endSection,
-          c.weeks,
-          c.colorValue,
-          s.peers,
-          s.totalWeeks,
-          s.isFullWeek,
-        );
-      }),
+    // 仅订阅等值视觉切片（排除 teacher/notes），避免输入教师/备注触发重建，
+    // 并使用 valueOrNull 避免无值加载/错误态抛异常。
+    final slice = ref.watch(
+      courseEditSessionProvider(target).select(
+        (async) => async.valueOrNull?.miniTimetableData,
+      ),
     );
+    if (slice == null) return const SizedBox.shrink();
+
+    final draftSnapshot = slice.previewCourse;
+    final fullWeek = slice.fullWeek;
+    final otherPeers = slice.peers;
+    final totalWeeks = slice.totalWeeks;
     final sectionTimes = ref.watch(sectionTimesProvider);
     final session = ref.read(courseEditSessionProvider(target).notifier);
 
     final visibleSections = miniTimetableSectionCount(
       lastTimedSection: lastTimedSection(sectionTimes),
       peers: otherPeers,
-      draftEndSection: fullWeek ? 1 : endSection,
+      draftEndSection: fullWeek ? 1 : draftSnapshot.endSection,
     );
-
-    final draftSnapshot = Course(
-      id: id,
-      semesterId: semesterId,
-      name: name,
-      location: location,
-      dayOfWeek: dayOfWeek,
-      startSection: startSection,
-      endSection: endSection,
-      weeks: weeks,
-      colorValue: colorValue,
-    );
-    final conflicts = findConflictingCourses(
-      draft: draftSnapshot,
-      peers: otherPeers,
-      fullWeek: fullWeek,
-    );
+    final conflicts = slice.conflicts;
 
     final peersByDay = List<List<Course>>.generate(7, (_) => <Course>[]);
     for (final peer in otherPeers) {
@@ -97,12 +60,12 @@ class CourseMiniTimetableCard extends ConsumerWidget {
     final surfaceSubtle = AppColors.surfaceSubtle(theme.brightness);
     final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final selectedInk = courseTintedInkColor(
-      colorValue,
+      draftSnapshot.colorValue,
       dark: isDark,
       style: paletteStyle,
     );
     final liveDisplayColor = courseCardColor(
-      Color(colorValue),
+      Color(draftSnapshot.colorValue),
       theme.brightness,
       paletteStyle: paletteStyle,
     );
@@ -129,7 +92,7 @@ class CourseMiniTimetableCard extends ConsumerWidget {
         children: [
           _MiniWeekdayHeader(
             fullWeek: fullWeek,
-            selectedDay: dayOfWeek,
+            selectedDay: draftSnapshot.dayOfWeek,
             selectedColor: selectedInk,
             unselectedColor: colorScheme.onSurfaceVariant,
             onSelectDay: (day) {
@@ -139,8 +102,8 @@ class CourseMiniTimetableCard extends ConsumerWidget {
           ),
           if (fullWeek)
             _FullWeekPreviewBar(
-              name: name,
-              weeks: weeks,
+              name: draftSnapshot.name,
+              weeks: draftSnapshot.weeks,
               totalWeeks: totalWeeks,
               color: liveDisplayColor,
             )
@@ -157,8 +120,8 @@ class CourseMiniTimetableCard extends ConsumerWidget {
                 dy: dy,
                 gridHeight: _miniGridHeight,
                 visibleSections: visibleSections,
-                currentStart: startSection,
-                currentEnd: endSection,
+                currentStart: draftSnapshot.startSection,
+                currentEnd: draftSnapshot.endSection,
               );
               AppHaptics.tick();
               session.setSlot(
@@ -177,9 +140,9 @@ class CourseMiniTimetableCard extends ConsumerWidget {
           else
             _MiniStatusBanner(
               fullWeek: fullWeek,
-              weekCount: weeks.length,
-              startSection: startSection,
-              endSection: endSection,
+              weekCount: draftSnapshot.weeks.length,
+              startSection: draftSnapshot.startSection,
+              endSection: draftSnapshot.endSection,
               sectionTimes: sectionTimes,
               surfaceSubtle: surfaceSubtle,
               textColor: colorScheme.onSurfaceVariant,

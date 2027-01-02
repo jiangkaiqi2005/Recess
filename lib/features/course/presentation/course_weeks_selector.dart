@@ -45,14 +45,19 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
   CourseEditSessionNotifier get _session =>
       ref.read(courseEditSessionProvider(widget.target).notifier);
 
+  List<int> get _currentWeeks =>
+      ref
+          .read(courseEditSessionProvider(widget.target))
+          .valueOrNull
+          ?.draft
+          .weeks ??
+      const <int>[];
+
   void _startPaint(Offset globalPosition, {Offset? initialDownPos}) {
     final anchor = initialDownPos ?? globalPosition;
     final week = _hitWeek(anchor) ?? _hitWeek(globalPosition);
     if (week == null) return;
-    final current =
-        ref.read(courseEditSessionProvider(widget.target)).valueOrNull?.draft.weeks ??
-            const <int>[];
-    _paintSelected = !current.contains(week);
+    _paintSelected = !_currentWeeks.contains(week);
     _lastPaintedWeek = null;
     _applyPaint(week);
     if (initialDownPos != null) {
@@ -77,11 +82,7 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
     _lastPaintedWeek = week;
     final target = _paintSelected;
     if (target == null) return;
-    final weeks =
-        ref.read(courseEditSessionProvider(widget.target)).valueOrNull?.draft.weeks ??
-            const <int>[];
-    final hasWeek = weeks.contains(week);
-    if (hasWeek != target) {
+    if (_currentWeeks.contains(week) != target) {
       AppHaptics.tick();
       _session.toggleWeek(week, maxWeek: _maxWeek);
     }
@@ -212,7 +213,6 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
                   _QuickWeeksBar(
                     backgroundColor: surfaceMuted,
                     foregroundColor: colorScheme.onSurfaceVariant,
-                    totalWeeks: totalWeeks,
                     session: session,
                   ),
                   const SizedBox(height: 10),
@@ -422,13 +422,11 @@ class _WeeksHeader extends StatelessWidget {
 class _QuickWeeksBar extends StatelessWidget {
   final Color backgroundColor;
   final Color foregroundColor;
-  final int totalWeeks;
   final CourseEditSessionNotifier session;
 
   const _QuickWeeksBar({
     required this.backgroundColor,
     required this.foregroundColor,
-    required this.totalWeeks,
     required this.session,
   });
 
@@ -472,13 +470,10 @@ class _QuickWeeksBar extends StatelessWidget {
         padding: const EdgeInsets.all(3),
         child: Row(
           children: [
-            _action(
-              '全选',
-              () => session.setAllWeeks(List.generate(totalWeeks, (i) => i + 1)),
-            ),
-            _action('单周', () => session.setOddWeeks(totalWeeks)),
-            _action('双周', () => session.setEvenWeeks(totalWeeks)),
-            _action('反选', () => session.invertWeeks(totalWeeks)),
+            _action('全选', session.setAllWeeks),
+            _action('单周', session.setOddWeeks),
+            _action('双周', session.setEvenWeeks),
+            _action('反选', session.invertWeeks),
             _action('清空', session.clearWeeks),
           ],
         ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,22 @@ class _NoActiveSemesterRepository extends SemesterRepository {
 
   @override
   Future<Semester?> getActiveSemester() async => null;
+}
+
+class _DelayedPlatformRepository extends CoursePlatformRepository {
+  final Map<String, Completer<void>> gates;
+
+  _DelayedPlatformRepository(super.database, this.gates);
+
+  @override
+  Future<List<CoursePlatform>> getPlatforms(
+    String semesterId,
+    String courseName,
+  ) async {
+    final gate = gates[courseName];
+    if (gate != null) await gate.future;
+    return super.getPlatforms(semesterId, courseName);
+  }
 }
 
 void main() {
@@ -252,10 +270,91 @@ void main() {
       await expectLater(session.save(), throwsA(anything));
       expect((await courses.getCourse('c1'))?.name, '操作系统');
     });
+
+    test('改名后未等平台查询完成就立刻保存，会等待在途解析而不丢失平台草稿', () async {
+      final gate = Completer<void>();
+      final delayedContainer = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          coursePlatformRepositoryProvider.overrideWithValue(
+            _DelayedPlatformRepository(database, {'操作系统原理': gate}),
+          ),
+        ],
+      );
+      addTearDown(delayedContainer.dispose);
+
+      const target = CourseEditTarget.edit('c1');
+      final sub = delayedContainer.listen(
+        courseEditSessionProvider(target),
+        (_, __) {},
+      );
+      addTearDown(sub.close);
+      await delayedContainer.read(courseEditSessionProvider(target).future);
+      final session = delayedContainer.read(
+        courseEditSessionProvider(target).notifier,
+      );
+
+      session.addPlatform(homework);
+      // 模拟 TextField 监听器即发即用，未 await setName 即立刻点击保存。
+      unawaited(session.setName('操作系统原理'));
+      final saveFuture = session.save();
+      gate.complete();
+
+      expect(await saveFuture, isA<CourseSaved>());
+      expect(await platforms.getPlatforms('s1', '操作系统原理'), [online, homework]);
+    });
+
+    test('慢速旧课名解析晚于新课名返回时被丢弃，不覆盖新课名平台也不污染旧课名草稿', () async {
+      await courses.upsert(existing.copyWith(id: 'c2', name: '编译原理'));
+      await platforms.replacePlatforms('s1', '编译原理', [lab]);
+      final slowGate = Completer<void>();
+      final delayedContainer = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(database),
+          coursePlatformRepositoryProvider.overrideWithValue(
+            _DelayedPlatformRepository(database, {'中间过渡名': slowGate}),
+          ),
+        ],
+      );
+      addTearDown(delayedContainer.dispose);
+
+      const target = CourseEditTarget.edit('c1');
+      final sub = delayedContainer.listen(
+        courseEditSessionProvider(target),
+        (_, __) {},
+      );
+      addTearDown(sub.close);
+      await delayedContainer.read(courseEditSessionProvider(target).future);
+      final session = delayedContainer.read(
+        courseEditSessionProvider(target).notifier,
+      );
+
+      session.addPlatform(homework);
+      final staleFuture = session.setName('中间过渡名');
+      await session.setName('编译原理');
+      expect(
+        delayedContainer
+            .read(courseEditSessionProvider(target))
+            .requireValue
+            .platforms,
+        [lab],
+      );
+
+      slowGate.complete();
+      await staleFuture;
+
+      expect(
+        delayedContainer
+            .read(courseEditSessionProvider(target))
+            .requireValue
+            .platforms,
+        [lab],
+      );
+    });
   });
 
   group('校验、颜色同步、钟点保留与删除', () {
-    test('缺少课名、缺少周次或无激活学期时返回结构化校验错误', () async {
+    test('缺少课名、缺少周次或无当前学期时返回结构化校验错误', () async {
       const createTarget = CourseEditTarget.create();
       final createSession = await openSession(createTarget);
       expect(
@@ -403,6 +502,38 @@ void main() {
       final editSession = await openSession(editTarget);
       expect(await editSession.delete(), isTrue);
       expect(await courses.getCourse('c1'), isNull);
+    });
+
+    test('不存在的课程或整周课 ID 加载失败抛出 StateError', () async {
+      const missingCourse = CourseEditTarget.edit('missing-c');
+      await expectLater(
+        container.read(courseEditSessionProvider(missingCourse).future),
+        throwsA(isA<StateError>()),
+      );
+
+      const missingFullWeek = CourseEditTarget.editFullWeek('missing-f');
+      await expectLater(
+        container.read(courseEditSessionProvider(missingFullWeek).future),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('miniTimetableData 忽略教师与备注变化，且准确计算同周同节撞课', () async {
+      await courses.upsert(existing.copyWith(id: 'c2', name: '编译原理'));
+      const target = CourseEditTarget.edit('c1');
+      final session = await openSession(target);
+
+      final before = readState(target).miniTimetableData;
+      expect(before.conflicts.map((c) => c.id), ['c2']);
+
+      session
+        ..setTeacher('王教授')
+        ..setNotes('带实验手册');
+      expect(readState(target).miniTimetableData, before);
+
+      session.setDayOfWeek(3);
+      expect(readState(target).miniTimetableData, isNot(before));
+      expect(readState(target).miniTimetableData.conflicts, isEmpty);
     });
   });
 }
