@@ -74,94 +74,119 @@ class UpdateDownloader {
     final partial = File('${folder.path}/update.apk.part');
     final verified = File('${folder.path}/update.apk');
     final urls = release.downloadUrls;
-    String failure = '安装包下载失败，请检查网络后重试';
+    var failure = '安装包下载失败，请检查网络后重试';
     for (var index = 0; index < urls.length; index++) {
       _checkCanceled();
-      final client = _clientFactory();
-      _activeClient = client;
-      RandomAccessFile? output;
-      try {
-        onProgress(
-          UpdateDownloadProgress(0, release.apkSize, 0, index, urls.length),
-        );
-        final response = await client
-            .send(
-              http.Request('GET', urls[index])
-                ..headers['User-Agent'] = 'Recess-Android-Updater',
-            )
-            .timeout(connectionTimeout);
-        _checkCanceled();
-        if (response.statusCode != 200) {
-          throw const UpdateDownloadException('下载源暂不可用');
-        }
-        final total =
-            release.apkSize > 0 ? release.apkSize : response.contentLength ?? 0;
-        var received = 0;
-        var lastReport = 0;
-        final stopwatch = Stopwatch()..start();
-        final slowDownload =
-            index + 1 < urls.length ? _slowDownloadDetectorFactory() : null;
-        output = await partial.open(mode: FileMode.write);
-        await for (final bytes in response.stream
-            .where((bytes) => bytes.isNotEmpty)
-            .timeout(stallTimeout)) {
-          _checkCanceled();
-          received += bytes.length;
-          if (total > 0 && received > total) {
-            throw const UpdateDownloadException('安装包大小与版本信息不符');
-          }
-          await output.writeFrom(bytes);
-          if (slowDownload?.shouldSwitch(
-                elapsed: stopwatch.elapsed,
-                received: received,
-                total: total,
-              ) ??
-              false) {
-            throw const UpdateDownloadException('当前下载源持续低速，正在尝试备用源');
-          }
-          final elapsed = stopwatch.elapsedMilliseconds;
-          if (elapsed - lastReport >= 250 || received == total) {
-            onProgress(
-              UpdateDownloadProgress(
-                received,
-                total,
-                elapsed > 0 ? received * 1000 / elapsed : 0,
-                index,
-                urls.length,
-              ),
-            );
-            lastReport = elapsed;
-          }
-        }
-        await output.close();
-        output = null;
-        _checkCanceled();
-        if (received == 0 || (total > 0 && received != total)) {
-          throw const UpdateDownloadException('安装包未下载完整');
-        }
-        final hash = await sha256.bind(partial.openRead()).first;
-        _checkCanceled();
-        if (hash.toString() != release.sha256.toLowerCase()) {
-          throw const UpdateDownloadException('安装包完整性校验失败，已停止安装');
-        }
-        if (await verified.exists()) await verified.delete();
-        await partial.rename(verified.path);
-        _checkCanceled();
-        return verified;
-      } on Exception catch (error) {
-        _checkCanceled();
-        failure = switch (error) {
-          UpdateDownloadException() => error.message,
-          TimeoutException() => '下载连接超时或长时间无进展，请稍后重试',
-          _ => '安装包下载失败，请检查网络后重试',
-        };
-      } finally {
-        client.close();
-        _activeClient = null;
-        await output?.close();
-        if (await partial.exists()) await partial.delete();
-      }
+      final attempt = await _tryDownloadFromSource(
+        release: release,
+        url: urls[index],
+        sourceIndex: index,
+        sourceCount: urls.length,
+        partial: partial,
+        verified: verified,
+        onProgress: onProgress,
+      );
+      if (attempt.file != null) return attempt.file!;
+      failure = attempt.failure ?? failure;
     }
     throw UpdateDownloadException(failure);
   }
+
+  Future<({File? file, String? failure})> _tryDownloadFromSource({
+    required AppRelease release,
+    required Uri url,
+    required int sourceIndex,
+    required int sourceCount,
+    required File partial,
+    required File verified,
+    required void Function(UpdateDownloadProgress) onProgress,
+  }) async {
+    final client = _clientFactory();
+    _activeClient = client;
+    RandomAccessFile? output;
+    try {
+      onProgress(
+        UpdateDownloadProgress(0, release.apkSize, 0, sourceIndex, sourceCount),
+      );
+      final response = await client
+          .send(
+            http.Request('GET', url)
+              ..headers['User-Agent'] = 'Recess-Android-Updater',
+          )
+          .timeout(connectionTimeout);
+      _checkCanceled();
+      if (response.statusCode != 200) {
+        throw const UpdateDownloadException('下载源暂不可用');
+      }
+      final total =
+          release.apkSize > 0 ? release.apkSize : response.contentLength ?? 0;
+      var received = 0;
+      var lastReport = 0;
+      final stopwatch = Stopwatch()..start();
+      // 仅非末源启用低速切换，最后一条线路坚持下完。
+      final slowDownload =
+          sourceIndex + 1 < sourceCount ? _slowDownloadDetectorFactory() : null;
+      output = await partial.open(mode: FileMode.write);
+      await for (final bytes in response.stream
+          .where((bytes) => bytes.isNotEmpty)
+          .timeout(stallTimeout)) {
+        _checkCanceled();
+        received += bytes.length;
+        if (total > 0 && received > total) {
+          throw const UpdateDownloadException('安装包大小与版本信息不符');
+        }
+        await output.writeFrom(bytes);
+        if (slowDownload?.shouldSwitch(
+              elapsed: stopwatch.elapsed,
+              received: received,
+              total: total,
+            ) ??
+            false) {
+          throw const UpdateDownloadException('当前下载源持续低速，正在尝试备用源');
+        }
+        final elapsed = stopwatch.elapsedMilliseconds;
+        if (elapsed - lastReport >= 250 || received == total) {
+          onProgress(
+            UpdateDownloadProgress(
+              received,
+              total,
+              elapsed > 0 ? received * 1000 / elapsed : 0,
+              sourceIndex,
+              sourceCount,
+            ),
+          );
+          lastReport = elapsed;
+        }
+      }
+      await output.close();
+      output = null;
+      _checkCanceled();
+      if (received == 0 || (total > 0 && received != total)) {
+        throw const UpdateDownloadException('安装包未下载完整');
+      }
+      final hash = await sha256.bind(partial.openRead()).first;
+      _checkCanceled();
+      if (hash.toString() != release.sha256.toLowerCase()) {
+        throw const UpdateDownloadException('安装包完整性校验失败，已停止安装');
+      }
+      if (await verified.exists()) await verified.delete();
+      await partial.rename(verified.path);
+      _checkCanceled();
+      return (file: verified, failure: null);
+    } on Exception catch (error) {
+      _checkCanceled();
+      return (file: null, failure: _failureMessage(error));
+    } finally {
+      client.close();
+      _activeClient = null;
+      await output?.close();
+      if (await partial.exists()) await partial.delete();
+    }
+  }
+
+  String _failureMessage(Exception error) => switch (error) {
+        UpdateDownloadException() => error.message,
+        TimeoutException() => '下载连接超时或长时间无进展，请稍后重试',
+        _ => '安装包下载失败，请检查网络后重试',
+      };
 }

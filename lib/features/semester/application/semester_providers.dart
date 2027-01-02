@@ -28,7 +28,6 @@ final semestersProvider = FutureProvider.autoDispose<List<Semester>>((ref) async
   return semesters;
 });
 
-/// 激活学期下的全部课程流（课程表主视图使用）。
 /// 当前学期的整周课，周视图全天行与今日课程使用。
 final scheduleFullWeekCoursesProvider =
     StreamProvider<List<FullWeekCourse>>((ref) {
@@ -38,6 +37,7 @@ final scheduleFullWeekCoursesProvider =
   return repo.watch(active.id);
 });
 
+/// 当前学期下的全部课程流（课程表主视图使用）。
 final scheduleCoursesProvider =
     StreamProvider<List<Course>>((ref) {
   final repo = ref.watch(courseRepositoryProvider);

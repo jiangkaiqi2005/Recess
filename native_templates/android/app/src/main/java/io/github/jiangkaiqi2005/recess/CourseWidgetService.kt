@@ -15,7 +15,6 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
-import java.time.LocalDateTime
 
 /** Android 11 及以下的列表数据源。 */
 class CourseWidgetService : RemoteViewsService() {
@@ -67,13 +66,7 @@ private class CourseWidgetFactory(private val context: Context) :
     override fun hasStableIds(): Boolean = false
 
     private fun reload() {
-        val data = WidgetData.load(context)
-        val selection = WidgetSelector.select(
-            now = LocalDateTime.now(),
-            occurrences = data.occurrences,
-            days = data.days,
-            loaded = data.loaded
-        )
+        val selection = WidgetData.loadSelection(context)
         // 列表只负责今天的课次；下一节课兜底由 Provider 直接渲染，不进入列表。
         occurrences = if (selection.mode == WidgetDisplayMode.TODAY) {
             selection.occurrences

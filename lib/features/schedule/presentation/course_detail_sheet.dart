@@ -152,6 +152,11 @@ class _DetailCloseSession {
     required this.targetRect,
     required this.targetGone,
   });
+
+  double fractionAt(double progress, {double max = 1.0}) =>
+      startProgress > 0.001
+          ? (progress / startProgress).clamp(0.0, max)
+          : 0.0;
 }
 
 /// 课程卡片长成详情的透明弹出路由：
@@ -177,9 +182,8 @@ class _CourseDetailRoute extends PopupRoute<void> {
   _DetailCloseSession? _closeSession;
   bool _skipExitAnimation = false;
   bool _forceTargetGone = false;
-  double? _pendingDragCloseVelocity;
-  Rect? _pendingDragCloseLayoutRect;
-  double? _pendingDragCloseScale;
+  ({Rect layoutRect, double scale, double normalizedVelocity})?
+      _pendingDragClose;
   bool _closedNotified = false;
 
   _CourseDetailRoute({
@@ -255,9 +259,11 @@ class _CourseDetailRoute extends PopupRoute<void> {
     required double normalizedVelocity,
   }) {
     if (!isCurrent) return;
-    _pendingDragCloseLayoutRect = layoutRect;
-    _pendingDragCloseScale = scale;
-    _pendingDragCloseVelocity = normalizedVelocity;
+    _pendingDragClose = (
+      layoutRect: layoutRect,
+      scale: scale,
+      normalizedVelocity: normalizedVelocity,
+    );
     navigator?.pop();
   }
 
@@ -279,17 +285,16 @@ class _CourseDetailRoute extends PopupRoute<void> {
   @override
   Simulation? createSimulation({required bool forward}) {
     if (_reduceMotion) {
-      if (!forward && _pendingDragCloseLayoutRect != null) {
+      final dragClose = forward ? null : _pendingDragClose;
+      if (dragClose != null) {
+        _pendingDragClose = null;
         _closeSession = _DetailCloseSession(
           startProgress: controller!.value > 0.001 ? controller!.value : 1.0,
-          startLayoutRect: _pendingDragCloseLayoutRect,
+          startLayoutRect: dragClose.layoutRect,
           startScale: 1.0,
           targetRect: null,
           targetGone: _forceTargetGone,
         );
-        _pendingDragCloseLayoutRect = null;
-        _pendingDragCloseScale = null;
-        _pendingDragCloseVelocity = null;
       }
       return null;
     }
@@ -310,16 +315,13 @@ class _CourseDetailRoute extends PopupRoute<void> {
       return null;
     }
 
-    final dragLayoutRect = _pendingDragCloseLayoutRect;
-    final dragScale = _pendingDragCloseScale;
-    final dragVelocity = _pendingDragCloseVelocity;
-    _pendingDragCloseLayoutRect = null;
-    _pendingDragCloseScale = null;
-    _pendingDragCloseVelocity = null;
+    final dragClose = _pendingDragClose;
+    _pendingDragClose = null;
+    final dragVelocity = dragClose?.normalizedVelocity;
 
     final startProgress = ctrl.value;
-    final startLayoutRect = dragLayoutRect ?? _liveGeometry.layoutRect;
-    final startScale = dragScale ?? _liveGeometry.visualScale;
+    final startLayoutRect = dragClose?.layoutRect ?? _liveGeometry.layoutRect;
+    final startScale = dragClose?.scale ?? _liveGeometry.visualScale;
     final Rect? resolvedTarget;
     final bool targetGone;
     if (_forceTargetGone) {
@@ -461,32 +463,18 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
           totalDelta.dy.abs() < totalDelta.dx.abs() * 1.15) {
         return;
       }
-      final canScrollBody = _dragStartedInScrollBody &&
-          _scrollController.hasClients &&
-          _scrollController.position.maxScrollExtent > 0.5;
-      final atTop = !_scrollController.hasClients ||
-          _scrollController.offset <= 0.5;
-
-      if (totalDelta.dy > 0) {
-        if (!canScrollBody || atTop) {
-          _setDraggingCard(true);
-          _rawDragY = _dragController.value;
-        }
-      } else {
-        // 向上拖动：无内部滚动余量或从顶部色带/底栏区起拖时触发橡皮筋阻力。
-        if (!canScrollBody) {
-          _setDraggingCard(true);
-          _rawDragY = _dragController.value;
-        }
+      final atTop =
+          !_scrollController.hasClients || _scrollController.offset <= 0.5;
+      // 下拉在无滚动或到顶时接管卡片；上拉仅无内部滚动余量或从顶部色带/底栏起拖时触发橡皮筋阻力。
+      if (!_canScrollBody || (totalDelta.dy > 0 && atTop)) {
+        _setDraggingCard(true);
+        _rawDragY = _dragController.value;
       }
     }
 
     if (_draggingCard) {
       _rawDragY += event.delta.dy;
-      if (_dragStartedInScrollBody &&
-          _rawDragY < 0 &&
-          _scrollController.hasClients &&
-          _scrollController.position.maxScrollExtent > 0.5) {
+      if (_rawDragY < 0 && _canScrollBody) {
         // 有内部滚动且向上推回 0 处时停止下拉跟手，交还正常滚动。
         _rawDragY = 0.0;
         _dragController.value = 0.0;
@@ -499,6 +487,29 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
       _dragController.value = _rawDragY;
     }
   }
+
+  bool get _canScrollBody =>
+      _dragStartedInScrollBody &&
+      _scrollController.hasClients &&
+      _scrollController.position.maxScrollExtent > 0.5;
+
+  void _springDragBack({double velocity = 0.0}) {
+    AppMotion.animateSpring(
+      _dragController,
+      spring: AppMotion.pop,
+      to: 0.0,
+      velocity: velocity,
+      reduceMotion: AppMotion.reduceMotion(context),
+      tolerance: const Tolerance(distance: 0.5, velocity: 10.0),
+    );
+  }
+
+  Color _courseDisplayColor(ThemeData theme, CoursePaletteStyle paletteStyle) =>
+      Color(AppConstants.courseDisplayColor(
+        widget.route.course.colorValue,
+        dark: theme.brightness == Brightness.dark,
+        style: paletteStyle,
+      ));
 
   void _handlePointerEnd(PointerEvent event) {
     if (!mounted || event.pointer != _activePointer) return;
@@ -520,14 +531,7 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
     if (!wasDragging) {
       // 回弹途中被轻点中断过 _dragController：松手必须补发弹回，防止永久卡在半空偏移。
       if (_dragController.value.abs() > 0.5) {
-        AppMotion.animateSpring(
-          _dragController,
-          spring: AppMotion.pop,
-          to: 0.0,
-          velocity: 0.0,
-          reduceMotion: AppMotion.reduceMotion(context),
-          tolerance: const Tolerance(distance: 0.5, velocity: 10.0),
-        );
+        _springDragBack();
       }
       return;
     }
@@ -569,14 +573,7 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
     }
 
     // 未达到收回阈值或向上橡皮筋松手：继承速度弹性弹回原位。
-    AppMotion.animateSpring(
-      _dragController,
-      spring: AppMotion.pop,
-      to: 0.0,
-      velocity: velocityY,
-      reduceMotion: AppMotion.reduceMotion(context),
-      tolerance: const Tolerance(distance: 0.5, velocity: 10.0),
-    );
+    _springDragBack(velocity: velocityY);
   }
 
   void _dismissByTap() {
@@ -599,11 +596,10 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
     _actionInFlight = true;
     final theme = Theme.of(context);
     final course = widget.route.course;
-    final color = Color(AppConstants.courseDisplayColor(
-      course.colorValue,
-      dark: theme.brightness == Brightness.dark,
-      style: ref.read(coursePaletteStyleProvider),
-    ));
+    final color = _courseDisplayColor(
+      theme,
+      ref.read(coursePaletteStyleProvider),
+    );
     final currentRect = widget.route._liveGeometry.visualRect ??
         computeCourseDetailTargetRect(
           originRect: widget.route.originRect,
@@ -650,11 +646,7 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
     final theme = Theme.of(context);
     final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final course = widget.route.course;
-    final color = Color(AppConstants.courseDisplayColor(
-      course.colorValue,
-      dark: theme.brightness == Brightness.dark,
-      style: paletteStyle,
-    ));
+    final color = _courseDisplayColor(theme, paletteStyle);
     final media = MediaQuery.of(context);
     final reduceMotion = AppMotion.reduceMotion(context);
     final originRect = widget.route.originRect;
@@ -733,9 +725,8 @@ class _CourseDetailOverlayState extends ConsumerState<_CourseDetailOverlay>
                 widget.animation.status == AnimationStatus.reverse;
             final closeSession = isClosing ? widget.route._closeSession : null;
             final targetGone = closeSession?.targetGone ?? false;
-            final closeFraction = closeSession != null
-                ? (t / closeSession.startProgress).clamp(0.0, 1.0)
-                : 1.0;
+            final closeFraction =
+                closeSession != null ? closeSession.fractionAt(t) : 1.0;
 
             final visuals = computeCourseDetailMorphVisuals(
               t: t,
@@ -944,11 +935,12 @@ class _OriginNarrowPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (course is FullWeekCourse) {
-      return FullWeekBarContent(course: course as FullWeekCourse);
+    final c = course;
+    if (c is FullWeekCourse) {
+      return FullWeekBarContent(course: c);
     }
     return CourseCardNarrowContent(
-      course: course as Course,
+      course: c as Course,
       cardHeight: originHeight,
       style: CourseCardStyle.of(context),
     );
@@ -973,36 +965,40 @@ class _CourseDetailFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final glassMode = LiquidGlassSurface.resolveModeOf(
-      context,
-      variant: LiquidGlassVariant.thickDetail,
-    );
-    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
+    final isGlass = LiquidGlassSurface.resolveModeOf(
+          context,
+          variant: LiquidGlassVariant.thickDetail,
+        ) !=
+        LiquidGlassRenderMode.accessibilitySolid;
     final isDark = theme.brightness == Brightness.dark;
-    final dividerColor = isGlass
-        ? (isDark
-            ? Colors.white.withValues(alpha: 0.10)
-            : const Color(0xFF0F172A).withValues(alpha: 0.08))
-        : theme.colorScheme.outlineVariant.withValues(alpha: 0.65);
+    final Color dividerColor;
+    final Color? outlinedBg;
+    final BorderSide? outlinedSide;
+    if (isGlass) {
+      dividerColor = isDark
+          ? Colors.white.withValues(alpha: 0.10)
+          : const Color(0xFF0F172A).withValues(alpha: 0.08);
+      outlinedBg = Colors.white.withValues(alpha: isDark ? 0.06 : 0.50);
+      outlinedSide = BorderSide(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.22)
+            : theme.colorScheme.outline.withValues(alpha: 0.45),
+      );
+    } else {
+      dividerColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.65);
+      outlinedBg = null;
+      outlinedSide = null;
+    }
     final pillShape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(23),
     );
     final outlinedStyle = OutlinedButton.styleFrom(
       shape: pillShape,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      backgroundColor: isGlass
-          ? (isDark
-              ? Colors.white.withValues(alpha: 0.06)
-              : Colors.white.withValues(alpha: 0.50))
-          : null,
-      side: isGlass
-          ? BorderSide(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.22)
-                  : theme.colorScheme.outline.withValues(alpha: 0.45),
-            )
-          : null,
+      backgroundColor: outlinedBg,
+      side: outlinedSide,
     );
+    final currentCourse = course;
     return DecoratedBox(
       key: const Key('course-detail-footer'),
       decoration: BoxDecoration(
@@ -1051,10 +1047,10 @@ class _CourseDetailFooter extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: course is FullWeekCourse
+                  child: currentCourse is FullWeekCourse
                       ? _DeleteFullWeekButton(
                           route: route,
-                          course: course as FullWeekCourse,
+                          course: currentCourse,
                           style: outlinedStyle,
                         )
                       : TactilePress(
@@ -1564,60 +1560,7 @@ class _RenderCourseDetailCardBox extends RenderBox
       contentHeight: naturalHeight,
     );
     final targetRect = layout.targetRect;
-    final close = _closeSession;
-
-    // 区分「卡片↔详情变形（改变布局框并由右边/底边裁切）」与
-    // 「整体中心等比缩放（下拉微缩、无来源 0.96->1、原卡消失 1->0.92，布局框保持满宽不裁切）」。
-    Rect rect;
-    double scale;
-    if (_reduceMotion) {
-      rect = close?.startLayoutRect ?? targetRect;
-      scale = 1.0;
-    } else if (close != null && close.targetGone) {
-      final frac = close.startProgress > 0.001
-          ? (_progress / close.startProgress).clamp(0.0, 1.0)
-          : 0.0;
-      rect = close.startLayoutRect ?? targetRect;
-      // 大幅下拉后继续轻缩淡出，绝不反向回涨。
-      final endScale = math.min(0.92, close.startScale * 0.94);
-      scale = ui.lerpDouble(endScale, close.startScale, frac)!;
-    } else if (!_hasOrigin) {
-      if (close != null) {
-        final frac = close.startProgress > 0.001
-            ? (_progress / close.startProgress).clamp(0.0, 1.0)
-            : 0.0;
-        // 无来源下拉松手关闭：留在松手时的布局位置原位继续轻缩淡出，严禁回跳屏幕中央或反向放大。
-        rect = close.startLayoutRect ?? targetRect;
-        final endScale = math.min(0.96, close.startScale * 0.96);
-        scale = ui.lerpDouble(endScale, close.startScale, frac)!;
-      } else {
-        rect = targetRect;
-        scale = _visuals.fallbackScale;
-      }
-    } else if (close != null &&
-        close.startLayoutRect != null &&
-        close.targetRect != null) {
-      final frac = close.startProgress > 0.001
-          ? (_progress / close.startProgress).clamp(0.0, 1.05)
-          : 0.0;
-      rect = Rect.lerp(close.targetRect!, close.startLayoutRect!, frac)!;
-      // 若从下拉微缩态松手收回原卡：首帧保持 startScale 零跳变，随后在前段自然归 1 融入原卡。
-      scale = ui.lerpDouble(
-        1.0,
-        close.startScale,
-        morphSegment(frac.clamp(0.0, 1.0), 0.75, 1.0),
-      )!;
-    } else {
-      rect = Rect.lerp(_originRect!, targetRect, _progress)!;
-      scale = 1.0;
-    }
-
-    if (close == null &&
-        !_reduceMotion &&
-        (_dragOffsetY.abs() > 0.01 || (_dragScale - 1.0).abs() > 0.001)) {
-      rect = rect.shift(Offset(0, _dragOffsetY));
-      scale *= _dragScale;
-    }
+    final (rect, scale) = _resolveAnimatedGeometry(targetRect);
 
     final safeWidth =
         rect.width.clamp(1.0, math.max(1.0, constraints.maxWidth)).toDouble();
@@ -1639,25 +1582,21 @@ class _RenderCourseDetailCardBox extends RenderBox
       ..bandHeight = _bandHeight
       ..footerHeight = _footerHeight;
 
-    (header.parentData! as BoxParentData).offset = Offset.zero;
-    (body.parentData! as BoxParentData).offset = Offset(0, _bandHeight);
-    (footer.parentData! as BoxParentData).offset =
-        Offset(0, safeHeight - _footerHeight);
+    _setSlotOffset(header, Offset.zero);
+    _setSlotOffset(body, Offset(0, _bandHeight));
+    _setSlotOffset(footer, Offset(0, safeHeight - _footerHeight));
 
     final glassPanel = childForSlot(_DetailCardSlot.glassPanel);
     if (glassPanel != null) {
-      final panelTop = _visuals.panelProgress >= 0.999
-          ? _bandHeight
-          : ui.lerpDouble(size.height, _bandHeight, _visuals.panelProgress)!;
-      final panelHeight = math.max(0.0, size.height - panelTop);
+      final panelTop = _panelTop;
       glassPanel.layout(
         BoxConstraints.tightFor(
           width: size.width,
-          height: panelHeight,
+          height: math.max(0.0, size.height - panelTop),
         ),
         parentUsesSize: false,
       );
-      (glassPanel.parentData! as BoxParentData).offset = Offset(0, panelTop);
+      _setSlotOffset(glassPanel, Offset(0, panelTop));
     }
 
     if (narrow != null) {
@@ -1669,13 +1608,99 @@ class _RenderCourseDetailCardBox extends RenderBox
         ),
         parentUsesSize: false,
       );
-      (narrow.parentData! as BoxParentData).offset = Offset.zero;
+      _setSlotOffset(narrow, Offset.zero);
     }
 
     if (snack != null) {
       snack.layout(BoxConstraints.tight(size), parentUsesSize: false);
-      (snack.parentData! as BoxParentData).offset = Offset.zero;
+      _setSlotOffset(snack, Offset.zero);
     }
+  }
+
+  double get _panelTop => _visuals.panelProgress >= 0.999
+      ? _bandHeight
+      : ui.lerpDouble(size.height, _bandHeight, _visuals.panelProgress)!;
+
+  static void _setSlotOffset(RenderBox child, Offset offset) {
+    (child.parentData! as BoxParentData).offset = offset;
+  }
+
+  static void _paintSlot(
+    PaintingContext context,
+    Offset offset,
+    RenderBox child,
+  ) {
+    context.paintChild(
+      child,
+      offset + (child.parentData! as BoxParentData).offset,
+    );
+  }
+
+  // 区分「卡片↔详情变形（改变布局框并由右边/底边裁切）」与
+  // 「整体中心等比缩放（下拉微缩、无来源 0.96->1、原卡消失 1->0.92，布局框保持满宽不裁切）」。
+  (Rect, double) _resolveAnimatedGeometry(Rect targetRect) {
+    final close = _closeSession;
+    Rect rect;
+    double scale;
+
+    (Rect, double) inPlaceShrinkFade({
+      required _DetailCloseSession session,
+      required double minEndScale,
+      required double shrinkFactor,
+    }) {
+      final frac = session.fractionAt(_progress);
+      final endScale = math.min(minEndScale, session.startScale * shrinkFactor);
+      return (
+        session.startLayoutRect ?? targetRect,
+        ui.lerpDouble(endScale, session.startScale, frac)!,
+      );
+    }
+
+    if (_reduceMotion) {
+      rect = close?.startLayoutRect ?? targetRect;
+      scale = 1.0;
+    } else if (close != null && close.targetGone) {
+      // 大幅下拉后继续轻缩淡出，绝不反向回涨。
+      (rect, scale) = inPlaceShrinkFade(
+        session: close,
+        minEndScale: 0.92,
+        shrinkFactor: 0.94,
+      );
+    } else if (!_hasOrigin) {
+      if (close != null) {
+        // 无来源下拉松手关闭：留在松手时的布局位置原位继续轻缩淡出，严禁回跳屏幕中央或反向放大。
+        (rect, scale) = inPlaceShrinkFade(
+          session: close,
+          minEndScale: 0.96,
+          shrinkFactor: 0.96,
+        );
+      } else {
+        rect = targetRect;
+        scale = _visuals.fallbackScale;
+      }
+    } else if (close != null &&
+        close.startLayoutRect != null &&
+        close.targetRect != null) {
+      final frac = close.fractionAt(_progress, max: 1.05);
+      rect = Rect.lerp(close.targetRect!, close.startLayoutRect!, frac)!;
+      // 若从下拉微缩态松手收回原卡：首帧保持 startScale 零跳变，随后在前段自然归 1 融入原卡。
+      scale = ui.lerpDouble(
+        1.0,
+        close.startScale,
+        morphSegment(frac.clamp(0.0, 1.0), 0.75, 1.0),
+      )!;
+    } else {
+      rect = Rect.lerp(_originRect!, targetRect, _progress)!;
+      scale = 1.0;
+    }
+
+    if (close == null &&
+        !_reduceMotion &&
+        (_dragOffsetY.abs() > 0.01 || (_dragScale - 1.0).abs() > 0.001)) {
+      rect = rect.shift(Offset(0, _dragOffsetY));
+      scale *= _dragScale;
+    }
+    return (rect, scale);
   }
 
   void _paintCardContents(PaintingContext context, Offset offset) {
@@ -1709,9 +1734,7 @@ class _RenderCourseDetailCardBox extends RenderBox
         Radius.circular(_visuals.radius),
       ),
       (context, offset) {
-        final panelTop = _visuals.panelProgress >= 0.999
-            ? _bandHeight
-            : ui.lerpDouble(size.height, _bandHeight, _visuals.panelProgress)!;
+        final panelTop = _panelTop;
         final panelHeight = math.max(0.0, size.height - panelTop);
 
         // 变形未完全展开时用课程色铺底色带及玻璃尚未升起区域，避免空隙且不干扰已升起的厚磨砂玻璃。
@@ -1727,27 +1750,15 @@ class _RenderCourseDetailCardBox extends RenderBox
         }
 
         final narrow = childForSlot(_DetailCardSlot.narrow);
-        if (narrow != null) {
-          context.paintChild(
-            narrow,
-            offset + (narrow.parentData! as BoxParentData).offset,
-          );
-        }
+        if (narrow != null) _paintSlot(context, offset, narrow);
 
         // 厚磨砂液态玻璃正文面（thickDetail）从色带下方升起，完整覆盖正文与底栏区域。
         final glassPanel = childForSlot(_DetailCardSlot.glassPanel);
         if (glassPanel != null && panelHeight > 0.5) {
-          context.paintChild(
-            glassPanel,
-            offset + (glassPanel.parentData! as BoxParentData).offset,
-          );
+          _paintSlot(context, offset, glassPanel);
         }
 
-        final header = childForSlot(_DetailCardSlot.header)!;
-        context.paintChild(
-          header,
-          offset + (header.parentData! as BoxParentData).offset,
-        );
+        _paintSlot(context, offset, childForSlot(_DetailCardSlot.header)!);
 
         final body = childForSlot(_DetailCardSlot.body)!;
         final bodyClipHeight = math.max(0.0, size.height - _bandHeight);
@@ -1756,31 +1767,17 @@ class _RenderCourseDetailCardBox extends RenderBox
             needsCompositing,
             offset,
             Rect.fromLTWH(0, _bandHeight, size.width, bodyClipHeight),
-            (context, offset) {
-              context.paintChild(
-                body,
-                offset + (body.parentData! as BoxParentData).offset,
-              );
-            },
+            (context, offset) => _paintSlot(context, offset, body),
             oldLayer: _bodyClipLayer.layer,
           );
         } else {
           _bodyClipLayer.layer = null;
         }
 
-        final footer = childForSlot(_DetailCardSlot.footer)!;
-        context.paintChild(
-          footer,
-          offset + (footer.parentData! as BoxParentData).offset,
-        );
+        _paintSlot(context, offset, childForSlot(_DetailCardSlot.footer)!);
 
         final snack = childForSlot(_DetailCardSlot.snackOverlay);
-        if (snack != null) {
-          context.paintChild(
-            snack,
-            offset + (snack.parentData! as BoxParentData).offset,
-          );
-        }
+        if (snack != null) _paintSlot(context, offset, snack);
       },
       oldLayer: _clipLayer.layer,
     );
@@ -1811,50 +1808,31 @@ class _RenderCourseDetailCardBox extends RenderBox
   @override
   bool hitTestSelf(Offset position) => (Offset.zero & size).contains(position);
 
+  bool _hitTestSlot(
+    _DetailCardSlot slot,
+    BoxHitTestResult result,
+    Offset position,
+  ) {
+    final child = childForSlot(slot);
+    if (child == null) return false;
+    final offset = (child.parentData! as BoxParentData).offset;
+    return result.addWithPaintOffset(
+      offset: offset,
+      position: position,
+      hitTest: (result, transformed) =>
+          child.hitTest(result, position: transformed),
+    );
+  }
+
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
     if (!(Offset.zero & size).contains(position)) return false;
-
-    final footer = childForSlot(_DetailCardSlot.footer);
-    if (footer != null) {
-      final offset = (footer.parentData! as BoxParentData).offset;
-      if (result.addWithPaintOffset(
-        offset: offset,
-        position: position,
-        hitTest: (result, transformed) =>
-            footer.hitTest(result, position: transformed),
-      )) {
-        return true;
-      }
+    if (_hitTestSlot(_DetailCardSlot.footer, result, position)) return true;
+    if (position.dy >= _bandHeight &&
+        _hitTestSlot(_DetailCardSlot.body, result, position)) {
+      return true;
     }
-
-    final body = childForSlot(_DetailCardSlot.body);
-    if (body != null && position.dy >= _bandHeight) {
-      final offset = (body.parentData! as BoxParentData).offset;
-      if (result.addWithPaintOffset(
-        offset: offset,
-        position: position,
-        hitTest: (result, transformed) =>
-            body.hitTest(result, position: transformed),
-      )) {
-        return true;
-      }
-    }
-
-    final header = childForSlot(_DetailCardSlot.header);
-    if (header != null) {
-      final offset = (header.parentData! as BoxParentData).offset;
-      if (result.addWithPaintOffset(
-        offset: offset,
-        position: position,
-        hitTest: (result, transformed) =>
-            header.hitTest(result, position: transformed),
-      )) {
-        return true;
-      }
-    }
-
-    return false;
+    return _hitTestSlot(_DetailCardSlot.header, result, position);
   }
 }
 
@@ -1928,35 +1906,34 @@ class _PlatformSection extends ConsumerWidget {
             )
           else
             for (final platform in platforms)
-              ListTile(
-                contentPadding: const EdgeInsets.only(left: 18),
-                visualDensity: VisualDensity.compact,
-                leading: Icon(coursePlatformIcon(platform.purpose)),
-                title: Text(coursePlatformTitle(platform)),
-                subtitle: platform.url == null
-                    ? null
-                    : Text(
-                        platformUrlLabel(platform.url!),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                trailing: platform.url == null
-                    ? null
-                    : Icon(
-                        isMailtoPlatformUrl(platform.url!)
-                            ? Icons.mail_outline
-                            : Icons.open_in_new,
-                        size: 18,
-                      ),
-                onTap: platform.url == null
-                    ? null
-                    : () => _open(context, platform.url!),
-                onLongPress: platform.url == null
-                    ? null
-                    : () => _copy(context, platform.url!),
-              ),
+              _buildPlatformTile(context, platform),
         ],
       ),
+    );
+  }
+
+  Widget _buildPlatformTile(BuildContext context, CoursePlatform platform) {
+    final url = platform.url;
+    return ListTile(
+      contentPadding: const EdgeInsets.only(left: 18),
+      visualDensity: VisualDensity.compact,
+      leading: Icon(coursePlatformIcon(platform.purpose)),
+      title: Text(coursePlatformTitle(platform)),
+      subtitle: url == null
+          ? null
+          : Text(
+              platformUrlLabel(url),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+      trailing: url == null
+          ? null
+          : Icon(
+              isMailtoPlatformUrl(url) ? Icons.mail_outline : Icons.open_in_new,
+              size: 18,
+            ),
+      onTap: url == null ? null : () => _open(context, url),
+      onLongPress: url == null ? null : () => _copy(context, url),
     );
   }
 

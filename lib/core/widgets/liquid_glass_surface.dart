@@ -227,8 +227,18 @@ class LiquidGlassSurface extends StatefulWidget {
   static LiquidGlassRenderMode resolveModeOf(
     BuildContext context, {
     LiquidGlassVariant variant = LiquidGlassVariant.capsule,
-  }) {
-    final capability = LiquidGlassCapabilityScope.maybeOf(context);
+  }) =>
+      _resolveMode(
+        context,
+        LiquidGlassCapabilityScope.maybeOf(context),
+        variant,
+      );
+
+  static LiquidGlassRenderMode _resolveMode(
+    BuildContext context,
+    LiquidGlassCapability? capability,
+    LiquidGlassVariant variant,
+  ) {
     final highContrast = (capability?.highContrastOverride ?? false) ||
         MediaQuery.highContrastOf(context);
     final reduceTransparency = capability?.reduceTransparency ?? false;
@@ -280,6 +290,12 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     }
   }
 
+  void _detachShaderCacheListener() {
+    if (!_listeningToCache) return;
+    _listeningToCache = false;
+    _LiquidGlassShaderCache.readyNotifier.removeListener(_onShaderReady);
+  }
+
   void _syncShaderCacheListener() {
     final capability = LiquidGlassCapabilityScope.maybeOf(context);
     final supportsShader = capability?.supportsShaderFilter ??
@@ -295,27 +311,20 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
         _LiquidGlassShaderCache.readyNotifier.addListener(_onShaderReady);
       }
       _LiquidGlassShaderCache.ensureLoaded();
-    } else if (_listeningToCache) {
-      _listeningToCache = false;
-      _LiquidGlassShaderCache.readyNotifier.removeListener(_onShaderReady);
+    } else {
+      _detachShaderCacheListener();
     }
   }
 
   void _onShaderReady() {
     if (!mounted) return;
-    if (_listeningToCache) {
-      _listeningToCache = false;
-      _LiquidGlassShaderCache.readyNotifier.removeListener(_onShaderReady);
-    }
+    _detachShaderCacheListener();
     setState(() {});
   }
 
   @override
   void dispose() {
-    if (_listeningToCache) {
-      _listeningToCache = false;
-      _LiquidGlassShaderCache.readyNotifier.removeListener(_onShaderReady);
-    }
+    _detachShaderCacheListener();
     super.dispose();
   }
 
@@ -332,7 +341,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     return [
       for (final s in shadows)
         BoxShadow(
-          color: s.color.withValues(alpha: (s.color.a * intensity).clamp(0.0, 1.0)),
+          color: _scaleAlpha(s.color, intensity),
           blurRadius: s.blurRadius,
           spreadRadius: s.spreadRadius,
           offset: s.offset,
@@ -341,17 +350,85 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     ];
   }
 
+  Widget _buildAccessibilitySolid({
+    required LiquidGlassTokens tokens,
+    required double intensity,
+    required List<BoxShadow>? shadows,
+    required Widget content,
+  }) {
+    final solidColor = _scaleAlpha(tokens.centerTint, intensity);
+    final overlay = widget.tintOverlay;
+    final solidFill = overlay != null
+        ? Color.alphaBlend(_scaleAlpha(overlay, intensity), solidColor)
+        : solidColor;
+    return Container(
+      decoration: BoxDecoration(
+        color: solidFill,
+        borderRadius: widget.borderRadius,
+        boxShadow: shadows,
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: widget.borderRadius,
+        border: Border.all(
+          color: _scaleAlpha(tokens.borderColor, intensity),
+          width: tokens.rimStrokeWidth,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: widget.borderRadius,
+        clipBehavior: widget.clipBehavior,
+        child: content,
+      ),
+    );
+  }
+
+  Widget _buildFrostedBackdrop({
+    required LiquidGlassTokens tokens,
+    required bool enabled,
+    required Widget child,
+  }) {
+    final blurConfig = ImageFilterConfig.blur(
+      sigmaX: tokens.blurSigma,
+      sigmaY: tokens.blurSigma,
+      tileMode: ui.TileMode.clamp,
+      bounded: true,
+    );
+    final filterConfig = (tokens.saturation - 1.0).abs() > 0.01
+        ? ImageFilterConfig.compose(
+            outer: ImageFilterConfig(
+              ui.ColorFilter.matrix(
+                liquidGlassSaturationMatrix(tokens.saturation),
+              ),
+            ),
+            inner: blurConfig,
+          )
+        : blurConfig;
+    if (widget.grouped && widget.backdropKey == null) {
+      return BackdropFilter.grouped(
+        filterConfig: filterConfig,
+        enabled: enabled,
+        child: child,
+      );
+    }
+    return BackdropFilter(
+      filterConfig: filterConfig,
+      backdropGroupKey: widget.backdropKey,
+      enabled: enabled,
+      child: child,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final capability = LiquidGlassCapabilityScope.maybeOf(context);
-    final mode = LiquidGlassSurface.resolveModeOf(
+    final mode = LiquidGlassSurface._resolveMode(
       context,
-      variant: widget.variant,
+      capability,
+      widget.variant,
     );
-    final brightness = Theme.of(context).brightness;
     final tokens = resolveLiquidGlassTokens(
       variant: widget.variant,
-      brightness: brightness,
+      brightness: Theme.of(context).brightness,
       mode: mode,
     );
     final intensity = widget.intensity.clamp(0.0, 1.0);
@@ -363,36 +440,11 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     }
 
     if (mode == LiquidGlassRenderMode.accessibilitySolid) {
-      final solidColor = tokens.centerTint.withValues(
-        alpha: (tokens.centerTint.a * intensity).clamp(0.0, 1.0),
-      );
-      final overlay = widget.tintOverlay;
-      final solidFill = overlay != null
-          ? Color.alphaBlend(
-              overlay.withValues(alpha: (overlay.a * intensity).clamp(0.0, 1.0)),
-              solidColor,
-            )
-          : solidColor;
-      return Container(
-        decoration: BoxDecoration(
-          color: solidFill,
-          borderRadius: widget.borderRadius,
-          boxShadow: shadows,
-        ),
-        foregroundDecoration: BoxDecoration(
-          borderRadius: widget.borderRadius,
-          border: Border.all(
-            color: tokens.borderColor.withValues(
-              alpha: (tokens.borderColor.a * intensity).clamp(0.0, 1.0),
-            ),
-            width: tokens.rimStrokeWidth,
-          ),
-        ),
-        child: ClipRRect(
-          borderRadius: widget.borderRadius,
-          clipBehavior: widget.clipBehavior,
-          child: content,
-        ),
+      return _buildAccessibilitySolid(
+        tokens: tokens,
+        intensity: intensity,
+        shadows: shadows,
+        content: content,
       );
     }
 
@@ -419,51 +471,26 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     final useShaderPipeline =
         supportsShaderFilter && widget.variant.usesLensRefraction;
 
-    final Widget filteredChild;
-    if (useShaderPipeline) {
-      final effectiveKey = widget.backdropKey ??
-          (widget.grouped ? BackdropGroup.of(context)?.backdropKey : null);
-      filteredChild = _LiquidGlassShaderBackdrop(
-        enabled: effectiveBackdropEnabled,
-        useShader: mode == LiquidGlassRenderMode.liquidShader,
-        tokens: tokens,
-        cornerRadius: _resolveMaxCornerRadius(widget.borderRadius),
-        devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-        backdropKey: effectiveKey,
-        program: _LiquidGlassShaderCache.program,
-        shaderFilterBuilder: capability?.shaderFilterBuilder,
-        child: paintedGlass,
-      );
-    } else {
-      final blurConfig = ImageFilterConfig.blur(
-        sigmaX: tokens.blurSigma,
-        sigmaY: tokens.blurSigma,
-        tileMode: ui.TileMode.clamp,
-        bounded: true,
-      );
-      final filterConfig = (tokens.saturation - 1.0).abs() > 0.01
-          ? ImageFilterConfig.compose(
-              outer: ImageFilterConfig(
-                ui.ColorFilter.matrix(
-                  liquidGlassSaturationMatrix(tokens.saturation),
-                ),
-              ),
-              inner: blurConfig,
-            )
-          : blurConfig;
-      filteredChild = widget.grouped && widget.backdropKey == null
-          ? BackdropFilter.grouped(
-              filterConfig: filterConfig,
-              enabled: effectiveBackdropEnabled,
-              child: paintedGlass,
-            )
-          : BackdropFilter(
-              filterConfig: filterConfig,
-              backdropGroupKey: widget.backdropKey,
-              enabled: effectiveBackdropEnabled,
-              child: paintedGlass,
-            );
-    }
+    final Widget filteredChild = useShaderPipeline
+        ? _LiquidGlassShaderBackdrop(
+            enabled: effectiveBackdropEnabled,
+            useShader: mode == LiquidGlassRenderMode.liquidShader,
+            tokens: tokens,
+            cornerRadius: _resolveMaxCornerRadius(widget.borderRadius),
+            devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+            backdropKey: widget.backdropKey ??
+                (widget.grouped
+                    ? BackdropGroup.of(context)?.backdropKey
+                    : null),
+            program: _LiquidGlassShaderCache.program,
+            shaderFilterBuilder: capability?.shaderFilterBuilder,
+            child: paintedGlass,
+          )
+        : _buildFrostedBackdrop(
+            tokens: tokens,
+            enabled: effectiveBackdropEnabled,
+            child: paintedGlass,
+          );
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -770,6 +797,12 @@ class _RenderLiquidGlassShaderBackdrop extends RenderProxyBox {
   }
 }
 
+const Color _kCoolHighlightDark = Color(0xFF8AAEFF);
+const Color _kCoolHighlightLight = Color(0xFFAFD2FF);
+
+Color _scaleAlpha(Color color, double factor) =>
+    color.withValues(alpha: (color.a * factor).clamp(0.0, 1.0));
+
 class _LiquidGlassFillPainter extends CustomPainter {
   final LiquidGlassTokens tokens;
   final BorderRadius borderRadius;
@@ -790,37 +823,32 @@ class _LiquidGlassFillPainter extends CustomPainter {
     final rrect = borderRadius.toRRect(rect);
 
     // 1. 中心向边缘柔和过渡的自适应半透底色（对齐原型 radial-gradient 配方）。
-    final centerColor = tokens.centerTint.withValues(
-      alpha: (tokens.centerTint.a * intensity).clamp(0.0, 1.0),
-    );
-    final edgeColor = tokens.edgeTint.withValues(
-      alpha: (tokens.edgeTint.a * intensity).clamp(0.0, 1.0),
-    );
     final radialPaint = Paint()
       ..shader = RadialGradient(
         center: Alignment.center,
         radius: 0.95,
-        colors: [centerColor, edgeColor],
+        colors: [
+          _scaleAlpha(tokens.centerTint, intensity),
+          _scaleAlpha(tokens.edgeTint, intensity),
+        ],
       ).createShader(rect);
     canvas.drawRRect(rrect, radialPaint);
 
     // 2. 顶部受光漫反射薄膜（仅在镜面强度 > 0 时绘制）。
     final spec = (tokens.specularIntensity * intensity).clamp(0.0, 1.2);
     if (spec > 0.01) {
-      final isDark = tokens.isDark;
-      final washColors = isDark
+      final washColors = tokens.isDark
           ? [
-              Colors.white.withValues(alpha: (0.16 * spec).clamp(0.0, 1.0)),
-              Colors.white.withValues(alpha: (0.02 * spec).clamp(0.0, 1.0)),
+              _scaleAlpha(Colors.white, 0.16 * spec),
+              _scaleAlpha(Colors.white, 0.02 * spec),
               Colors.transparent,
-              const Color(0xFF8AAEFF)
-                  .withValues(alpha: (0.10 * spec).clamp(0.0, 1.0)),
+              _scaleAlpha(_kCoolHighlightDark, 0.10 * spec),
             ]
           : [
-              Colors.white.withValues(alpha: (0.42 * spec).clamp(0.0, 1.0)),
-              Colors.white.withValues(alpha: (0.08 * spec).clamp(0.0, 1.0)),
+              _scaleAlpha(Colors.white, 0.42 * spec),
+              _scaleAlpha(Colors.white, 0.08 * spec),
               Colors.transparent,
-              Colors.white.withValues(alpha: (0.16 * spec).clamp(0.0, 1.0)),
+              _scaleAlpha(Colors.white, 0.16 * spec),
             ];
       final washPaint = Paint()
         ..shader = LinearGradient(
@@ -835,13 +863,7 @@ class _LiquidGlassFillPainter extends CustomPainter {
     // 3. 可选交互微着色叠加层（扫选高亮 / 危险项提示等）。
     final overlay = tintOverlay;
     if (overlay != null && overlay.a > 0.001) {
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = overlay.withValues(
-            alpha: (overlay.a * intensity).clamp(0.0, 1.0),
-          ),
-      );
+      canvas.drawRRect(rrect, Paint()..color = _scaleAlpha(overlay, intensity));
     }
   }
 
@@ -874,27 +896,25 @@ class _LiquidGlassSpecularRimPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final isDark = tokens.isDark;
     final strokeWidth = tokens.rimStrokeWidth;
-    final outerRRect = borderRadius.toRRect(rect).deflate(strokeWidth * 0.5);
+    final baseRRect = borderRadius.toRRect(rect);
 
     // 1. 双弧方向性镜面高光倒角环（模拟 135° 光源的对角强高光弧 + 冷蓝散射弧）。
     final rimColors = isDark
         ? [
-            Colors.white.withValues(alpha: (0.64 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.08 * spec).clamp(0.0, 1.0)),
-            const Color(0xFF8AAEFF)
-                .withValues(alpha: (0.38 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.44 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.06 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.64 * spec).clamp(0.0, 1.0)),
+            _scaleAlpha(Colors.white, 0.64 * spec),
+            _scaleAlpha(Colors.white, 0.08 * spec),
+            _scaleAlpha(_kCoolHighlightDark, 0.38 * spec),
+            _scaleAlpha(Colors.white, 0.44 * spec),
+            _scaleAlpha(Colors.white, 0.06 * spec),
+            _scaleAlpha(Colors.white, 0.64 * spec),
           ]
         : [
-            Colors.white.withValues(alpha: (0.96 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.22 * spec).clamp(0.0, 1.0)),
-            const Color(0xFFAFD2FF)
-                .withValues(alpha: (0.42 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.90 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.16 * spec).clamp(0.0, 1.0)),
-            Colors.white.withValues(alpha: (0.96 * spec).clamp(0.0, 1.0)),
+            _scaleAlpha(Colors.white, 0.96 * spec),
+            _scaleAlpha(Colors.white, 0.22 * spec),
+            _scaleAlpha(_kCoolHighlightLight, 0.42 * spec),
+            _scaleAlpha(Colors.white, 0.90 * spec),
+            _scaleAlpha(Colors.white, 0.16 * spec),
+            _scaleAlpha(Colors.white, 0.96 * spec),
           ];
 
     final rimPaint = Paint()
@@ -907,10 +927,9 @@ class _LiquidGlassSpecularRimPainter extends CustomPainter {
         // 对齐原型 135° 主入射角（左上角与右下角形成双弧高光）。
         transform: const GradientRotation(-math.pi * 0.75),
       ).createShader(rect);
-    canvas.drawRRect(outerRRect, rimPaint);
+    canvas.drawRRect(baseRRect.deflate(strokeWidth * 0.5), rimPaint);
 
     // 2. 极细内沿微高光（强化顶部受光厚度与底部柔反光）。
-    final innerRRect = borderRadius.toRRect(rect).deflate(strokeWidth + 0.5);
     final innerPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 0.75
@@ -920,18 +939,17 @@ class _LiquidGlassSpecularRimPainter extends CustomPainter {
         stops: const [0.0, 0.45, 1.0],
         colors: isDark
             ? [
-                Colors.white.withValues(alpha: (0.28 * spec).clamp(0.0, 1.0)),
+                _scaleAlpha(Colors.white, 0.28 * spec),
                 Colors.transparent,
-                const Color(0xFF8AAEFF)
-                    .withValues(alpha: (0.16 * spec).clamp(0.0, 1.0)),
+                _scaleAlpha(_kCoolHighlightDark, 0.16 * spec),
               ]
             : [
-                Colors.white.withValues(alpha: (0.68 * spec).clamp(0.0, 1.0)),
+                _scaleAlpha(Colors.white, 0.68 * spec),
                 Colors.transparent,
-                Colors.white.withValues(alpha: (0.26 * spec).clamp(0.0, 1.0)),
+                _scaleAlpha(Colors.white, 0.26 * spec),
               ],
       ).createShader(rect);
-    canvas.drawRRect(innerRRect, innerPaint);
+    canvas.drawRRect(baseRRect.deflate(strokeWidth + 0.5), innerPaint);
   }
 
   @override

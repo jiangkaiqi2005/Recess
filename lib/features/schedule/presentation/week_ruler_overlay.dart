@@ -138,7 +138,7 @@ class WeekRulerController extends ChangeNotifier {
           vsync: vsync,
           value: 0.0,
         ) {
-    _expandController.addListener(_handleExpandTick);
+    _expandController.addListener(_syncVisibilityNotifiers);
     _expandController.addStatusListener(_handleExpandStatus);
     _lensOffsetTracker.addListener(_handleLensOffsetTick);
   }
@@ -159,13 +159,23 @@ class WeekRulerController extends ChangeNotifier {
   bool get isDragging => _dragging;
   bool get inCancelZone => _inCancelZone;
 
-  /// 长按底栏「课表」280 ms 展开标尺（不松手直接进入跟手状态，初始停在查看周不跳周）。
-  void openFromLongPress({
+  static double _rulerWidthFor(Size screenSize) =>
+      math.max(1.0, screenSize.width - kRulerHorizontalMargin * 2);
+
+  double _weekAtGlobalX(double globalX, double rulerWidth) => rulerXToWeek(
+        dx: globalX - kRulerHorizontalMargin,
+        totalWeeks: _totalWeeks,
+        width: rulerWidth,
+      );
+
+  void _beginOpen({
     required int originWeek,
     required int totalWeeks,
-    required Offset fingerGlobalPos,
+    required bool pinnedOpen,
+    required bool dragging,
+    required Offset? dragStartGlobal,
     required bool reduceMotion,
-    RulerDockSnapshot? dockSnapshot,
+    required RulerDockSnapshot? dockSnapshot,
   }) {
     final safeTotal = totalWeeks < 1 ? 1 : totalWeeks;
     final safeOrigin = originWeek.clamp(1, safeTotal);
@@ -176,22 +186,40 @@ class WeekRulerController extends ChangeNotifier {
     _totalWeeks = safeTotal;
     _dockSnapshot = dockSnapshot;
     _isOpen = true;
-    _pinnedOpen = false;
-    _dragging = true;
+    _pinnedOpen = pinnedOpen;
+    _dragging = dragging;
     _trackingFinger = false;
     _inCancelZone = false;
-    _dragStartGlobal = fingerGlobalPos;
+    _dragStartGlobal = dragStartGlobal;
     _fingerWeek = safeOrigin.toDouble();
     _lastTargetContinuousWeek = safeOrigin.toDouble();
 
     _lensOffsetTracker.jumpTo(0.0);
-
     _syncVisibilityNotifiers();
     AppMotion.animateSpring(
       _expandController,
       spring: AppMotion.pop,
       to: 1.0,
       reduceMotion: reduceMotion,
+    );
+  }
+
+  /// 长按底栏「课表」280 ms 展开标尺（不松手直接进入跟手状态，初始停在查看周不跳周）。
+  void openFromLongPress({
+    required int originWeek,
+    required int totalWeeks,
+    required Offset fingerGlobalPos,
+    required bool reduceMotion,
+    RulerDockSnapshot? dockSnapshot,
+  }) {
+    _beginOpen(
+      originWeek: originWeek,
+      totalWeeks: totalWeeks,
+      pinnedOpen: false,
+      dragging: true,
+      dragStartGlobal: fingerGlobalPos,
+      reduceMotion: reduceMotion,
+      dockSnapshot: dockSnapshot,
     );
     AppMotion.animateSpring(
       _lensStrengthController,
@@ -209,33 +237,16 @@ class WeekRulerController extends ChangeNotifier {
     required bool reduceMotion,
     RulerDockSnapshot? dockSnapshot,
   }) {
-    final safeTotal = totalWeeks < 1 ? 1 : totalWeeks;
-    final safeOrigin = originWeek.clamp(1, safeTotal);
-
-    _originWeek = safeOrigin;
-    _dragOriginWeek = safeOrigin;
-    _activeWeek = safeOrigin;
-    _totalWeeks = safeTotal;
-    _dockSnapshot = dockSnapshot;
-    _isOpen = true;
-    _pinnedOpen = true;
-    _dragging = false;
-    _trackingFinger = false;
-    _inCancelZone = false;
-    _dragStartGlobal = null;
-    _fingerWeek = safeOrigin.toDouble();
-    _lastTargetContinuousWeek = safeOrigin.toDouble();
-
-    _lensOffsetTracker.jumpTo(0.0);
     _lensStrengthController.stop();
     _lensStrengthController.value = 0.0;
-
-    _syncVisibilityNotifiers();
-    AppMotion.animateSpring(
-      _expandController,
-      spring: AppMotion.pop,
-      to: 1.0,
+    _beginOpen(
+      originWeek: originWeek,
+      totalWeeks: totalWeeks,
+      pinnedOpen: true,
+      dragging: false,
+      dragStartGlobal: null,
       reduceMotion: reduceMotion,
+      dockSnapshot: dockSnapshot,
     );
     notifyListeners();
   }
@@ -247,13 +258,7 @@ class WeekRulerController extends ChangeNotifier {
     required bool reduceMotion,
   }) {
     if (!_isOpen) return;
-    final rulerWidth =
-        math.max(1.0, screenSize.width - kRulerHorizontalMargin * 2);
-    final target = rulerXToWeek(
-      dx: fingerGlobalPos.dx - kRulerHorizontalMargin,
-      totalWeeks: _totalWeeks,
-      width: rulerWidth,
-    );
+    final target = _weekAtGlobalX(fingerGlobalPos.dx, _rulerWidthFor(screenSize));
     _dragOriginWeek = _activeWeek;
     _dragging = true;
     _trackingFinger = true;
@@ -282,8 +287,7 @@ class WeekRulerController extends ChangeNotifier {
     required bool reduceMotion,
   }) {
     if (!_isOpen || !_dragging) return;
-    final rulerWidth =
-        math.max(1.0, screenSize.width - kRulerHorizontalMargin * 2);
+    final rulerWidth = _rulerWidthFor(screenSize);
     final rulerTopGlobalY = screenSize.height -
         safeBottom -
         ScheduleBottomBar.bottomMargin -
@@ -298,20 +302,14 @@ class WeekRulerController extends ChangeNotifier {
       _inCancelZone = nextCancel;
       if (_inCancelZone) {
         // 进入上移 140 dp 取消区：立刻翻回原查看周，气泡与鱼眼通过 track 弹簧平滑回原周。
-        if (_activeWeek != _originWeek) {
-          _commitWeekChange(_originWeek, playTick: false);
-        }
+        _commitWeekChange(_originWeek, playTick: false);
         _retargetLens(_originWeek.toDouble(), reduceMotion: reduceMotion);
         notifyListeners();
         return;
       }
       // 离开取消区回到有效区：立刻以当前指尖为新锚点，由相对偏置弹簧平滑追回指尖。
       if (_trackingFinger) {
-        final target = rulerXToWeek(
-          dx: globalPos.dx - kRulerHorizontalMargin,
-          totalWeeks: _totalWeeks,
-          width: rulerWidth,
-        );
+        final target = _weekAtGlobalX(globalPos.dx, rulerWidth);
         _lastTargetContinuousWeek = target;
         _retargetLens(target, reduceMotion: reduceMotion);
         _syncActiveWeekFromLens();
@@ -329,11 +327,7 @@ class WeekRulerController extends ChangeNotifier {
         return;
       }
       _trackingFinger = true;
-      final target = rulerXToWeek(
-        dx: globalPos.dx - kRulerHorizontalMargin,
-        totalWeeks: _totalWeeks,
-        width: rulerWidth,
-      );
+      final target = _weekAtGlobalX(globalPos.dx, rulerWidth);
       _lastTargetContinuousWeek = target;
       // 刚越过 8 dp 时，将当前原周与指尖的差值交给 track 弹簧衰减到 0；
       // 此后连续拖动持续更新 _fingerWeek，弹簧收敛完毕后严格 1:1 紧贴指尖无任何拖尾。
@@ -343,11 +337,7 @@ class WeekRulerController extends ChangeNotifier {
       return;
     }
 
-    final target = rulerXToWeek(
-      dx: globalPos.dx - kRulerHorizontalMargin,
-      totalWeeks: _totalWeeks,
-      width: rulerWidth,
-    );
+    final target = _weekAtGlobalX(globalPos.dx, rulerWidth);
     _lastTargetContinuousWeek = target;
     _fingerWeek = target;
     if (reduceMotion) {
@@ -355,6 +345,22 @@ class WeekRulerController extends ChangeNotifier {
     }
     _syncActiveWeekFromLens();
     notifyListeners();
+  }
+
+  void _pinOpenAndHideLens({required bool reduceMotion}) {
+    _pinnedOpen = true;
+    AppMotion.animateSpring(
+      _lensStrengthController,
+      spring: AppMotion.exit,
+      to: 0.0,
+      reduceMotion: reduceMotion,
+    );
+    notifyListeners();
+  }
+
+  void _revertToOriginAndDismiss({required bool reduceMotion}) {
+    _commitWeekChange(_originWeek, playTick: false);
+    dismiss(reduceMotion: reduceMotion);
   }
 
   /// 手指抬起：
@@ -366,29 +372,16 @@ class WeekRulerController extends ChangeNotifier {
     _dragging = false;
 
     if (_inCancelZone) {
-      if (_activeWeek != _originWeek) {
-        _commitWeekChange(_originWeek, playTick: false);
-      }
-      dismiss(reduceMotion: reduceMotion);
+      _revertToOriginAndDismiss(reduceMotion: reduceMotion);
       return;
     }
-
     if (!_trackingFinger && !_pinnedOpen) {
-      _pinnedOpen = true;
-      AppMotion.animateSpring(
-        _lensStrengthController,
-        spring: AppMotion.exit,
-        to: 0.0,
-        reduceMotion: reduceMotion,
-      );
-      notifyListeners();
+      _pinOpenAndHideLens(reduceMotion: reduceMotion);
       return;
     }
 
     final settled = _lastTargetContinuousWeek.round().clamp(1, _totalWeeks);
-    if (settled != _activeWeek) {
-      _commitWeekChange(settled, playTick: true);
-    }
+    _commitWeekChange(settled, playTick: true);
     dismiss(reduceMotion: reduceMotion);
   }
 
@@ -403,44 +396,19 @@ class WeekRulerController extends ChangeNotifier {
     if (_pinnedOpen) {
       final revertWeek = _inCancelZone ? _originWeek : _dragOriginWeek;
       _inCancelZone = false;
-      if (_activeWeek != revertWeek) {
-        _commitWeekChange(revertWeek, playTick: false);
-      }
+      _commitWeekChange(revertWeek, playTick: false);
       _fingerWeek = revertWeek.toDouble();
       _lastTargetContinuousWeek = revertWeek.toDouble();
       _lensOffsetTracker.jumpTo(0.0);
-      AppMotion.animateSpring(
-        _lensStrengthController,
-        spring: AppMotion.exit,
-        to: 0.0,
-        reduceMotion: reduceMotion,
-      );
-      notifyListeners();
+      _pinOpenAndHideLens(reduceMotion: reduceMotion);
       return;
     }
 
-    if (_inCancelZone) {
-      if (_activeWeek != _originWeek) {
-        _commitWeekChange(_originWeek, playTick: false);
-      }
-      dismiss(reduceMotion: reduceMotion);
+    if (!_inCancelZone && !_trackingFinger) {
+      _pinOpenAndHideLens(reduceMotion: reduceMotion);
       return;
     }
-    if (!_trackingFinger) {
-      _pinnedOpen = true;
-      AppMotion.animateSpring(
-        _lensStrengthController,
-        spring: AppMotion.exit,
-        to: 0.0,
-        reduceMotion: reduceMotion,
-      );
-      notifyListeners();
-      return;
-    }
-    if (_activeWeek != _originWeek) {
-      _commitWeekChange(_originWeek, playTick: false);
-    }
-    dismiss(reduceMotion: reduceMotion);
+    _revertToOriginAndDismiss(reduceMotion: reduceMotion);
   }
 
   /// 无障碍读屏滑块逐周增减。
@@ -453,15 +421,19 @@ class WeekRulerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 收起标尺（`AppMotion.exit`，随时可被打断反向零跳变）。
-  void dismiss({required bool reduceMotion}) {
-    if (!_isOpen && _expandController.value <= 0.001) return;
+  void _clearInteractionFlags() {
     _isOpen = false;
     _pinnedOpen = false;
     _dragging = false;
     _trackingFinger = false;
     _inCancelZone = false;
     _dragStartGlobal = null;
+  }
+
+  /// 收起标尺（`AppMotion.exit`，随时可被打断反向零跳变）。
+  void dismiss({required bool reduceMotion}) {
+    if (!_isOpen && _expandController.value <= 0.001) return;
+    _clearInteractionFlags();
     // 立刻停掉放大镜偏置追踪，防止收起瞬间或 reduceMotion 下残留短时 Ticker。
     _lensOffsetTracker.stop();
 
@@ -483,12 +455,7 @@ class WeekRulerController extends ChangeNotifier {
 
   /// 学期切换等场景同步强清标尺，不留残留 Ticker。
   void resetImmediately() {
-    _isOpen = false;
-    _pinnedOpen = false;
-    _dragging = false;
-    _trackingFinger = false;
-    _inCancelZone = false;
-    _dragStartGlobal = null;
+    _clearInteractionFlags();
     _dockSnapshot = null;
     _expandController.stop();
     _expandController.value = 0.0;
@@ -514,6 +481,7 @@ class WeekRulerController extends ChangeNotifier {
   }
 
   void _commitWeekChange(int week, {required bool playTick}) {
+    if (week == _activeWeek) return;
     _activeWeek = week;
     if (playTick) {
       AppHaptics.tick();
@@ -521,25 +489,20 @@ class WeekRulerController extends ChangeNotifier {
     onJumpToWeek(week);
   }
 
-  void _syncActiveWeekFromLens() {
-    if (!_isOpen || !_dragging || !_trackingFinger || _inCancelZone) return;
-    final crossed = lensWeek.round().clamp(1, _totalWeeks);
-    if (crossed != _activeWeek) {
-      _commitWeekChange(crossed, playTick: true);
+  bool _syncActiveWeekFromLens() {
+    if (!_isOpen || !_dragging || !_trackingFinger || _inCancelZone) {
+      return false;
     }
+    final crossed = lensWeek.round().clamp(1, _totalWeeks);
+    if (crossed == _activeWeek) return false;
+    _commitWeekChange(crossed, playTick: true);
+    return true;
   }
 
   void _handleLensOffsetTick() {
-    if (!_isOpen || !_dragging || !_trackingFinger || _inCancelZone) return;
-    final prev = _activeWeek;
-    _syncActiveWeekFromLens();
-    if (_activeWeek != prev) {
+    if (_syncActiveWeekFromLens()) {
       notifyListeners();
     }
-  }
-
-  void _handleExpandTick() {
-    _syncVisibilityNotifiers();
   }
 
   void _handleExpandStatus(AnimationStatus status) {
@@ -565,7 +528,7 @@ class WeekRulerController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _expandController.removeListener(_handleExpandTick);
+    _expandController.removeListener(_syncVisibilityNotifiers);
     _expandController.removeStatusListener(_handleExpandStatus);
     _lensOffsetTracker.removeListener(_handleLensOffsetTick);
     _expandController.dispose();
@@ -597,6 +560,238 @@ class WeekRulerOverlay extends StatelessWidget {
     required this.now,
   });
 
+  Widget _buildBackdropSlot({required bool reduceMotion}) {
+    final canTapBackdrop = controller.isPinnedOpen && !controller.isDragging;
+    // 标尺打开期间用 opaque 拦截背景空白处所有手势，杜绝横滑翻周/滚动/长按卡片穿透；
+    // 始终固定占槽避免拖动开始时移槽重建打断 _ImmediateRulerDragRecognizer。
+    return Positioned.fill(
+      key: const ValueKey('week-ruler-backdrop-slot'),
+      child: IgnorePointer(
+        ignoring: !controller.isOpen,
+        child: ExcludeSemantics(
+          excluding: !canTapBackdrop,
+          child: Semantics(
+            button: true,
+            label: '关闭周标尺',
+            onTap: canTapBackdrop
+                ? () => controller.dismiss(reduceMotion: reduceMotion)
+                : null,
+            child: GestureDetector(
+              key: const Key('week-ruler-backdrop'),
+              behavior: HitTestBehavior.opaque,
+              onTap: canTapBackdrop
+                  ? () => controller.dismiss(reduceMotion: reduceMotion)
+                  : null,
+              onLongPress: canTapBackdrop ? () {} : null,
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRulerBarSlot({
+    required _RulerSlotMetrics metrics,
+    required ColorScheme scheme,
+    required bool isDark,
+    required bool isGlass,
+    required bool reduceMotion,
+  }) {
+    final t = controller.expandProgress;
+    final expandClamped = controller.clampedExpand;
+    final minLeftBound = math.min(8.0, metrics.rulerLeft);
+    final left = ui
+        .lerpDouble(metrics.dockLeft, metrics.rulerLeft, t)!
+        .clamp(minLeftBound, math.max(minLeftBound, metrics.dockLeft + 12.0))
+        .toDouble();
+    final maxRightBound = math.max(
+      left + 1.0,
+      metrics.screenSize.width - minLeftBound,
+    );
+    final minRightBound = math.min(maxRightBound, metrics.dockRight - 12.0);
+    final right = ui
+        .lerpDouble(metrics.dockRight, metrics.rulerRight, t)!
+        .clamp(minRightBound, maxRightBound)
+        .toDouble();
+    final height = ui
+        .lerpDouble(ScheduleBottomBar.dockHeight, kRulerHeight, t)!
+        .clamp(ScheduleBottomBar.dockHeight, kRulerHeight + 14.0);
+    final contentOut = 1.0 - morphSegment(expandClamped, 0.0, 0.30);
+    final activeWeek =
+        controller.activeWeek.clamp(1, math.max(1, totalWeeks)).toInt();
+    final canIncrease = activeWeek < totalWeeks;
+    final canDecrease = activeWeek > 1;
+    // 原地伸展的底栏 → 周标尺容器（统一 .regularRuler 液态玻璃，无底部不透明遮罩）
+    return Positioned(
+      key: const ValueKey('week-ruler-bar-slot'),
+      left: left,
+      width: math.max(0.0, right - left),
+      bottom: metrics.bottomAnchor,
+      height: height,
+      child: Semantics(
+        slider: true,
+        label: '周标尺',
+        value: '第 $activeWeek 周',
+        increasedValue: canIncrease ? '第 ${activeWeek + 1} 周' : null,
+        decreasedValue: canDecrease ? '第 ${activeWeek - 1} 周' : null,
+        onIncrease: canIncrease
+            ? () => controller.stepWeek(1, reduceMotion: reduceMotion)
+            : null,
+        onDecrease: canDecrease
+            ? () => controller.stepWeek(-1, reduceMotion: reduceMotion)
+            : null,
+        child: RawGestureDetector(
+          key: const Key('week-ruler-bar'),
+          behavior: HitTestBehavior.opaque,
+          gestures: <Type, GestureRecognizerFactory>{
+            _ImmediateRulerDragRecognizer: GestureRecognizerFactoryWithHandlers<
+                _ImmediateRulerDragRecognizer>(
+              _ImmediateRulerDragRecognizer.new,
+              (instance) {
+                instance.enabled = controller.isPinnedOpen;
+                instance.onDown = (globalPos) => controller.beginPinnedDrag(
+                      fingerGlobalPos: globalPos,
+                      screenSize: metrics.screenSize,
+                      reduceMotion: reduceMotion,
+                    );
+                instance.onMove = (globalPos) => controller.updateDrag(
+                      globalPos,
+                      screenSize: metrics.screenSize,
+                      safeBottom: metrics.safeBottom,
+                      reduceMotion: reduceMotion,
+                    );
+                instance.onUp =
+                    () => controller.endDrag(reduceMotion: reduceMotion);
+                instance.onCancel =
+                    () => controller.cancelDrag(reduceMotion: reduceMotion);
+              },
+            ),
+          },
+          child: LiquidGlassSurface(
+            variant: LiquidGlassVariant.regularRuler,
+            borderRadius: BorderRadius.circular(28),
+            grouped: true,
+            child: Stack(
+              children: [
+                // 底栏原内容在 0 -> 0.30 原地淡出（严格对齐打开瞬间底栏快照）
+                if (contentOut > 0.002)
+                  Positioned(
+                    left: metrics.dockLeft - left,
+                    bottom: 0,
+                    width: ScheduleBottomBar.dockWidth,
+                    height: ScheduleBottomBar.dockHeight,
+                    child: IgnorePointer(
+                      child: Opacity(
+                        opacity: contentOut,
+                        child: _MorphingDockGhost(
+                          currentWeek: currentWeek,
+                          selectedWeek: controller.activeWeek,
+                          now: now,
+                          snapshot: controller.dockSnapshot,
+                        ),
+                      ),
+                    ),
+                  ),
+                // 标尺竖条与刻度标签
+                if (expandClamped > 0.05)
+                  Positioned(
+                    left: metrics.rulerLeft - left,
+                    bottom: 0,
+                    width: metrics.rulerWidth,
+                    height: kRulerHeight,
+                    child: CustomPaint(
+                      key: const Key('week-ruler-bars-canvas'),
+                      painter: _WeekRulerBarsPainter(
+                        totalWeeks: math.max(1, totalWeeks),
+                        currentWeek: currentWeek,
+                        originWeek: controller.originWeek,
+                        activeWeek: activeWeek,
+                        courseCounts: weekCourseCounts,
+                        maxCourseCount: metrics.maxCount,
+                        expandProgress: expandClamped,
+                        focusWeek: controller.lensWeek,
+                        lensStrength: controller.lensStrength,
+                        colorScheme: scheme,
+                        isDark: isDark,
+                        isGlass: isGlass,
+                        useStagger: !reduceMotion,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBubbleSlot({
+    required _RulerSlotMetrics metrics,
+    required double bubbleIn,
+    required bool reduceMotion,
+  }) {
+    // 手指上方 16 dp 悬浮气泡（正常显示「第 N 周 / 日期 · K 门课」，上移 140 dp 显示「松手回到第 N 周」）
+    const bubbleHeight = 60.0;
+    final lensWeek = controller.lensWeek;
+    final inCancelZone = controller.inCancelZone;
+    final displayWeek = inCancelZone
+        ? controller.originWeek
+        : lensWeek.round().clamp(1, math.max(1, totalWeeks)).toInt();
+    // 气泡与鱼眼位置始终直接读取连续弹簧 lensWeek，进入 140 dp 取消区时平滑滑回 originWeek。
+    final bubbleX = metrics.rulerLeft +
+        rulerWeekToX(
+          week: lensWeek,
+          totalWeeks: totalWeeks,
+          width: metrics.rulerWidth,
+        );
+    final bubbleWidth = math.min(
+      inCancelZone ? 176.0 : 156.0,
+      math.max(80.0, metrics.screenSize.width - 24.0),
+    );
+    final bubbleLeft = (bubbleX - bubbleWidth * 0.5)
+        .clamp(
+          12.0,
+          math.max(12.0, metrics.screenSize.width - 12.0 - bubbleWidth),
+        )
+        .toDouble();
+    final bubbleBottom = metrics.bottomAnchor +
+        kRulerHeight +
+        kRulerBubbleGap -
+        14.0 * (1.0 - bubbleIn);
+    final courseCount =
+        displayWeek >= 1 && displayWeek <= weekCourseCounts.length
+            ? weekCourseCounts[displayWeek - 1]
+            : 0;
+    return Positioned(
+      key: const ValueKey('week-ruler-bubble-slot'),
+      left: bubbleLeft,
+      bottom: bubbleBottom,
+      width: bubbleWidth,
+      height: bubbleHeight,
+      child: IgnorePointer(
+        child: Transform.scale(
+          scale: 0.6 + 0.4 * bubbleIn,
+          alignment: Alignment(
+            (((bubbleX - bubbleLeft) / bubbleWidth) * 2.0 - 1.0)
+                .clamp(-1.0, 1.0),
+            1.5,
+          ),
+          child: _WeekRulerBubble(
+            week: displayWeek,
+            originWeek: controller.originWeek,
+            inCancelZone: inCancelZone,
+            semesterStart: semesterStart,
+            courseCount: courseCount,
+            reduceMotion: reduceMotion,
+            intensity: bubbleIn.clamp(0.0, 1.0),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -605,11 +800,11 @@ class WeekRulerOverlay extends StatelessWidget {
     final media = MediaQuery.of(context);
     final safeBottom = media.padding.bottom;
     final reduceMotion = AppMotion.reduceMotion(context);
-    final glassMode = LiquidGlassSurface.resolveModeOf(
-      context,
-      variant: LiquidGlassVariant.regularRuler,
-    );
-    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
+    final isGlass = LiquidGlassSurface.resolveModeOf(
+          context,
+          variant: LiquidGlassVariant.regularRuler,
+        ) !=
+        LiquidGlassRenderMode.accessibilitySolid;
 
     final overlay = Material(
       type: MaterialType.transparency,
@@ -638,269 +833,58 @@ class WeekRulerOverlay extends StatelessWidget {
           );
           final rulerWidth = rulerRight - rulerLeft;
           final maxDockLeft = math.max(rulerLeft, screenSize.width - rulerLeft);
-          final dockLeft = ((screenSize.width - ScheduleBottomBar.dockWidth) * 0.5)
-              .clamp(rulerLeft, maxDockLeft)
-              .toDouble();
+          final dockLeft =
+              ((screenSize.width - ScheduleBottomBar.dockWidth) * 0.5)
+                  .clamp(rulerLeft, maxDockLeft)
+                  .toDouble();
           final dockRight = dockLeft + ScheduleBottomBar.dockWidth;
           final bottomAnchor = safeBottom + ScheduleBottomBar.bottomMargin;
           final maxCount = weekCourseCounts.isEmpty
               ? 0
               : weekCourseCounts.reduce(math.max);
 
+          final metrics = (
+            screenSize: screenSize,
+            safeBottom: safeBottom,
+            rulerLeft: rulerLeft,
+            rulerRight: rulerRight,
+            rulerWidth: rulerWidth,
+            dockLeft: dockLeft,
+            dockRight: dockRight,
+            bottomAnchor: bottomAnchor,
+            maxCount: maxCount,
+          );
+
           return AnimatedBuilder(
             animation: controller.paintListenable,
             builder: (context, _) {
-              final t = controller.expandProgress;
               final c = controller.clampedExpand;
               if (c <= 0.001 && !controller.isOpen) {
                 return const SizedBox.shrink();
               }
 
-              final minLeftBound = math.min(8.0, rulerLeft);
-              final l = ui
-                  .lerpDouble(dockLeft, rulerLeft, t)!
-                  .clamp(
-                    minLeftBound,
-                    math.max(minLeftBound, dockLeft + 12.0),
-                  )
-                  .toDouble();
-              final maxRightBound = math.max(
-                l + 1.0,
-                screenSize.width - minLeftBound,
-              );
-              final minRightBound = math.min(maxRightBound, dockRight - 12.0);
-              final r = ui
-                  .lerpDouble(dockRight, rulerRight, t)!
-                  .clamp(
-                    minRightBound,
-                    maxRightBound,
-                  )
-                  .toDouble();
-              final h = ui
-                  .lerpDouble(ScheduleBottomBar.dockHeight, kRulerHeight, t)!
-                  .clamp(ScheduleBottomBar.dockHeight, kRulerHeight + 14.0);
-              final contentOut = 1.0 - morphSegment(c, 0.0, 0.30);
-
-              final lensWeek = controller.lensWeek;
               final lensStrength = controller.lensStrength;
-              final inCancelZone = controller.inCancelZone;
-              final displayWeek = inCancelZone
-                  ? controller.originWeek
-                  : lensWeek.round().clamp(1, math.max(1, totalWeeks)).toInt();
               final bubbleIn = reduceMotion
                   ? (lensStrength > 0.1 && c > 0.3 ? 1.0 : 0.0)
                   : Curves.easeOutCubic.transform(morphSegment(c, 0.35, 0.90)) *
                       lensStrength;
 
-              // 气泡与鱼眼位置始终直接读取连续弹簧 lensWeek，进入 140 dp 取消区时平滑滑回 originWeek。
-              final bubbleX = rulerLeft +
-                  rulerWeekToX(
-                    week: lensWeek,
-                    totalWeeks: totalWeeks,
-                    width: rulerWidth,
-                  );
-              final bubbleWidth = math.min(
-                inCancelZone ? 176.0 : 156.0,
-                math.max(80.0, screenSize.width - 24.0),
-              );
-              const bubbleHeight = 60.0;
-              final bubbleLeft = (bubbleX - bubbleWidth * 0.5)
-                  .clamp(
-                    12.0,
-                    math.max(12.0, screenSize.width - 12.0 - bubbleWidth),
-                  )
-                  .toDouble();
-              final bubbleBottom = bottomAnchor +
-                  kRulerHeight +
-                  kRulerBubbleGap -
-                  14.0 * (1.0 - bubbleIn);
-
-              final activeWeek = controller.activeWeek
-                  .clamp(1, math.max(1, totalWeeks))
-                  .toInt();
-              final canIncrease = activeWeek < totalWeeks;
-              final canDecrease = activeWeek > 1;
-              final canTapBackdrop =
-                  controller.isPinnedOpen && !controller.isDragging;
-
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  // 标尺打开期间用 opaque 拦截背景空白处所有手势，杜绝横滑翻周/滚动/长按卡片穿透；
-                  // 始终固定占槽避免拖动开始时移槽重建打断 _ImmediateRulerDragRecognizer。
-                  Positioned.fill(
-                    key: const ValueKey('week-ruler-backdrop-slot'),
-                    child: IgnorePointer(
-                      ignoring: !controller.isOpen,
-                      child: ExcludeSemantics(
-                        excluding: !canTapBackdrop,
-                        child: Semantics(
-                          button: true,
-                          label: '关闭周标尺',
-                          onTap: canTapBackdrop
-                              ? () => controller.dismiss(
-                                    reduceMotion: reduceMotion,
-                                  )
-                              : null,
-                          child: GestureDetector(
-                            key: const Key('week-ruler-backdrop'),
-                            behavior: HitTestBehavior.opaque,
-                            onTap: canTapBackdrop
-                                ? () => controller.dismiss(
-                                      reduceMotion: reduceMotion,
-                                    )
-                                : null,
-                            onLongPress: canTapBackdrop ? () {} : null,
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                      ),
-                    ),
+                  _buildBackdropSlot(reduceMotion: reduceMotion),
+                  _buildRulerBarSlot(
+                    metrics: metrics,
+                    scheme: scheme,
+                    isDark: isDark,
+                    isGlass: isGlass,
+                    reduceMotion: reduceMotion,
                   ),
-                  // 原地伸展的底栏 → 周标尺容器（统一 .regularRuler 液态玻璃，无底部不透明遮罩）
-                  Positioned(
-                    key: const ValueKey('week-ruler-bar-slot'),
-                    left: l,
-                    width: math.max(0.0, r - l),
-                    bottom: bottomAnchor,
-                    height: h,
-                    child: Semantics(
-                      slider: true,
-                      label: '周标尺',
-                      value: '第 $activeWeek 周',
-                      increasedValue:
-                          canIncrease ? '第 ${activeWeek + 1} 周' : null,
-                      decreasedValue:
-                          canDecrease ? '第 ${activeWeek - 1} 周' : null,
-                      onIncrease: canIncrease
-                          ? () =>
-                              controller.stepWeek(1, reduceMotion: reduceMotion)
-                          : null,
-                      onDecrease: canDecrease
-                          ? () => controller.stepWeek(
-                                -1,
-                                reduceMotion: reduceMotion,
-                              )
-                          : null,
-                      child: RawGestureDetector(
-                        key: const Key('week-ruler-bar'),
-                        behavior: HitTestBehavior.opaque,
-                        gestures: <Type, GestureRecognizerFactory>{
-                          _ImmediateRulerDragRecognizer:
-                              GestureRecognizerFactoryWithHandlers<
-                                  _ImmediateRulerDragRecognizer>(
-                            _ImmediateRulerDragRecognizer.new,
-                            (instance) {
-                              instance.enabled = controller.isPinnedOpen;
-                              instance.onDown = (globalPos) =>
-                                  controller.beginPinnedDrag(
-                                    fingerGlobalPos: globalPos,
-                                    screenSize: screenSize,
-                                    reduceMotion: reduceMotion,
-                                  );
-                              instance.onMove = (globalPos) =>
-                                  controller.updateDrag(
-                                    globalPos,
-                                    screenSize: screenSize,
-                                    safeBottom: safeBottom,
-                                    reduceMotion: reduceMotion,
-                                  );
-                              instance.onUp = () => controller.endDrag(
-                                    reduceMotion: reduceMotion,
-                                  );
-                              instance.onCancel = () => controller.cancelDrag(
-                                    reduceMotion: reduceMotion,
-                                  );
-                            },
-                          ),
-                        },
-                        child: LiquidGlassSurface(
-                          variant: LiquidGlassVariant.regularRuler,
-                          borderRadius: BorderRadius.circular(28),
-                          grouped: true,
-                          child: Stack(
-                            children: [
-                              // 底栏原内容在 0 -> 0.30 原地淡出（严格对齐打开瞬间底栏快照）
-                              if (contentOut > 0.002)
-                                Positioned(
-                                  left: dockLeft - l,
-                                  bottom: 0,
-                                  width: ScheduleBottomBar.dockWidth,
-                                  height: ScheduleBottomBar.dockHeight,
-                                  child: IgnorePointer(
-                                    child: Opacity(
-                                      opacity: contentOut,
-                                      child: _MorphingDockGhost(
-                                        currentWeek: currentWeek,
-                                        selectedWeek: controller.activeWeek,
-                                        now: now,
-                                        snapshot: controller.dockSnapshot,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              // 标尺竖条与刻度标签
-                              if (c > 0.05)
-                                Positioned(
-                                  left: rulerLeft - l,
-                                  bottom: 0,
-                                  width: rulerWidth,
-                                  height: kRulerHeight,
-                                  child: CustomPaint(
-                                    key: const Key('week-ruler-bars-canvas'),
-                                    painter: _WeekRulerBarsPainter(
-                                      totalWeeks: math.max(1, totalWeeks),
-                                      currentWeek: currentWeek,
-                                      originWeek: controller.originWeek,
-                                      activeWeek: activeWeek,
-                                      courseCounts: weekCourseCounts,
-                                      maxCourseCount: maxCount,
-                                      expandProgress: c,
-                                      focusWeek: lensWeek,
-                                      lensStrength: lensStrength,
-                                      colorScheme: scheme,
-                                      isDark: isDark,
-                                      isGlass: isGlass,
-                                      useStagger: !reduceMotion,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // 手指上方 16 dp 悬浮气泡（正常显示「第 N 周 / 日期 · K 门课」，上移 140 dp 显示「松手回到第 N 周」）
                   if (bubbleIn > 0.005)
-                    Positioned(
-                      key: const ValueKey('week-ruler-bubble-slot'),
-                      left: bubbleLeft,
-                      bottom: bubbleBottom,
-                      width: bubbleWidth,
-                      height: bubbleHeight,
-                      child: IgnorePointer(
-                        child: Transform.scale(
-                          scale: 0.6 + 0.4 * bubbleIn,
-                          alignment: Alignment(
-                            (((bubbleX - bubbleLeft) / bubbleWidth) * 2.0 - 1.0)
-                                .clamp(-1.0, 1.0),
-                            1.5,
-                          ),
-                          child: _WeekRulerBubble(
-                            week: displayWeek,
-                            originWeek: controller.originWeek,
-                            inCancelZone: inCancelZone,
-                            semesterStart: semesterStart,
-                            courseCount: displayWeek >= 1 &&
-                                    displayWeek <= weekCourseCounts.length
-                                ? weekCourseCounts[displayWeek - 1]
-                                : 0,
-                            reduceMotion: reduceMotion,
-                            intensity: bubbleIn.clamp(0.0, 1.0),
-                          ),
-                        ),
-                      ),
+                    _buildBubbleSlot(
+                      metrics: metrics,
+                      bubbleIn: bubbleIn,
+                      reduceMotion: reduceMotion,
                     ),
                 ],
               );
@@ -916,6 +900,18 @@ class WeekRulerOverlay extends StatelessWidget {
     );
   }
 }
+
+typedef _RulerSlotMetrics = ({
+  Size screenSize,
+  double safeBottom,
+  double rulerLeft,
+  double rulerRight,
+  double rulerWidth,
+  double dockLeft,
+  double dockRight,
+  double bottomAnchor,
+  int maxCount,
+});
 
 /// 标尺展开前 30% 时在伸缩胶囊内淡出的底栏双段快照，严格同步打开瞬间的指示器进度与双段文案。
 class _MorphingDockGhost extends StatelessWidget {
@@ -971,13 +967,13 @@ class _MorphingDockGhost extends StatelessWidget {
       selected: onToday,
       isGlass: isGlass,
     );
-    final scheduleIcon = isReturn
-        ? (dir == BackToCurrentDirection.right
-            ? Icons.arrow_forward_rounded
-            : Icons.arrow_back_rounded)
-        : (!onToday
-            ? Icons.calendar_view_week_rounded
-            : Icons.calendar_view_week_outlined);
+    final scheduleIcon = switch (dir) {
+      BackToCurrentDirection.right => Icons.arrow_forward_rounded,
+      BackToCurrentDirection.left => Icons.arrow_back_rounded,
+      BackToCurrentDirection.none => !onToday
+          ? Icons.calendar_view_week_rounded
+          : Icons.calendar_view_week_outlined,
+    };
     final geom = computeDockIndicatorGeometry(
       progress: zoomProgress,
       inset: 4.0,
@@ -986,6 +982,36 @@ class _MorphingDockGhost extends StatelessWidget {
     );
     final todayLabel = snapshot?.alternateWeekdayLabel ?? '今日';
     final todayDay = snapshot?.todayIconDay ?? now.day;
+
+    Widget buildSegment({
+      required Widget icon,
+      required String label,
+      required Color fg,
+      required bool bold,
+    }) =>
+        SizedBox(
+          width: ScheduleBottomBar.segmentWidth,
+          height: ScheduleBottomBar.segmentHeight,
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                icon,
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontSize: 14,
+                    height: 1.15,
+                    color: fg,
+                    fontWeight: bold ? FontWeight.w600 : FontWeight.w500,
+                    shadows: textShadows,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
 
     return Stack(
       key: const Key('week-ruler-dock-ghost'),
@@ -1005,64 +1031,27 @@ class _MorphingDockGhost extends StatelessWidget {
             padding: const EdgeInsets.all(4),
             child: Row(
               children: [
-                SizedBox(
-                  width: ScheduleBottomBar.segmentWidth,
-                  height: ScheduleBottomBar.segmentHeight,
-                  child: Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          scheduleIcon,
-                          size: 18,
-                          color: scheduleFg,
-                          shadows: textShadows,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          isReturn ? '回本周' : '课表',
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            fontSize: 14,
-                            height: 1.15,
-                            color: scheduleFg,
-                            fontWeight: !onToday || isReturn
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            shadows: textShadows,
-                          ),
-                        ),
-                      ],
-                    ),
+                buildSegment(
+                  icon: Icon(
+                    scheduleIcon,
+                    size: 18,
+                    color: scheduleFg,
+                    shadows: textShadows,
                   ),
+                  label: isReturn ? '回本周' : '课表',
+                  fg: scheduleFg,
+                  bold: !onToday || isReturn,
                 ),
-                SizedBox(
-                  width: ScheduleBottomBar.segmentWidth,
-                  height: ScheduleBottomBar.segmentHeight,
-                  child: Center(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TodayCalendarIcon(
-                          day: todayDay,
-                          filled: onToday,
-                          color: todayFg,
-                          onFilledColor: scheme.onPrimary,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          todayLabel,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            fontSize: 14,
-                            height: 1.15,
-                            color: todayFg,
-                            fontWeight:
-                                onToday ? FontWeight.w600 : FontWeight.w500,
-                            shadows: textShadows,
-                          ),
-                        ),
-                      ],
-                    ),
+                buildSegment(
+                  icon: TodayCalendarIcon(
+                    day: todayDay,
+                    filled: onToday,
+                    color: todayFg,
+                    onFilledColor: scheme.onPrimary,
                   ),
+                  label: todayLabel,
+                  fg: todayFg,
+                  bold: onToday,
                 ),
               ],
             ),
@@ -1306,6 +1295,28 @@ class _WeekRulerBarsPainter extends CustomPainter {
     required this.useStagger,
   });
 
+  Color _resolveBarColor({
+    required int week,
+    required bool isFocused,
+    required Color glassInk,
+    required Color glassTickColor,
+  }) {
+    if (week == currentWeek) return colorScheme.primary;
+    if (isFocused) {
+      return Color.lerp(
+        isGlass ? glassTickColor : colorScheme.onSurfaceVariant,
+        colorScheme.onSurface,
+        lensStrength > 0.3 ? lensStrength : 0.85,
+      )!;
+    }
+    final isPast = currentWeek != null && week < currentWeek!;
+    if (!isGlass) {
+      return colorScheme.onSurfaceVariant.withValues(alpha: isPast ? 0.34 : 0.60);
+    }
+    final alpha = isPast ? (isDark ? 0.34 : 0.36) : (isDark ? 0.52 : 0.56);
+    return glassInk.withValues(alpha: alpha);
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final baseY = size.height - 26.0;
@@ -1315,6 +1326,14 @@ class _WeekRulerBarsPainter extends CustomPainter {
     final glassInk = isDark ? const Color(0xFFE2ECFC) : const Color(0xFF182033);
     final glassTickColor =
         isDark ? const Color(0xFFD5E1F6) : const Color(0xFF243047);
+    final tickShadows = labelAlpha > 0.005
+        ? liquidGlassForegroundShadows(
+            brightness: isDark ? Brightness.dark : Brightness.light,
+            isGlass: isGlass,
+            blurRadius: 3.0,
+            alphaScale: labelAlpha,
+          )
+        : null;
 
     for (var w = 1; w <= totalWeeks; w++) {
       final count = w <= courseCounts.length ? courseCounts[w - 1] : 0;
@@ -1334,28 +1353,12 @@ class _WeekRulerBarsPainter extends CustomPainter {
       if (bar.grow > 0.0 && bar.height > 0.0) {
         final isFocused = (w == focusedInt && lensStrength > 0.3) ||
             (lensStrength <= 0.3 && w == activeWeek);
-        final Color barColor;
-        if (isFocused) {
-          barColor = w == currentWeek
-              ? colorScheme.primary
-              : Color.lerp(
-                  isGlass ? glassTickColor : colorScheme.onSurfaceVariant,
-                  colorScheme.onSurface,
-                  lensStrength > 0.3 ? lensStrength : 0.85,
-                )!;
-        } else if (w == currentWeek) {
-          barColor = colorScheme.primary;
-        } else if (currentWeek != null && w < currentWeek!) {
-          barColor = isGlass
-              ? glassInk.withValues(alpha: isDark ? 0.34 : 0.36)
-              : colorScheme.onSurfaceVariant.withValues(alpha: 0.34);
-        } else {
-          barColor = isGlass
-              ? glassInk.withValues(alpha: isDark ? 0.52 : 0.56)
-              : colorScheme.onSurfaceVariant.withValues(alpha: 0.60);
-        }
-
-        paint.color = barColor;
+        paint.color = _resolveBarColor(
+          week: w,
+          isFocused: isFocused,
+          glassInk: glassInk,
+          glassTickColor: glassTickColor,
+        );
         final rect = Rect.fromLTWH(
           bar.x - bar.width * 0.5,
           baseY - bar.height,
@@ -1378,12 +1381,6 @@ class _WeekRulerBarsPainter extends CustomPainter {
         final tickBaseColor = isCurrent
             ? colorScheme.primary
             : (isGlass ? glassTickColor : colorScheme.onSurfaceVariant);
-        final tickShadows = liquidGlassForegroundShadows(
-          brightness: isDark ? Brightness.dark : Brightness.light,
-          isGlass: isGlass,
-          blurRadius: 3.0,
-          alphaScale: labelAlpha,
-        );
         final painter = TextPainter(
           text: TextSpan(
             text: '$w',

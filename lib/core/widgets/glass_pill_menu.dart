@@ -12,7 +12,6 @@ import 'package:recess/core/motion/app_motion.dart';
 import 'package:recess/core/motion/page_morph.dart';
 import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
-import 'package:recess/core/widgets/tactile_press.dart';
 
 /// 悬浮胶囊菜单条目。
 class GlassPillMenuItem<T> {
@@ -83,14 +82,18 @@ class PillMenuLayout {
   }) {
     final target = itemRects[index];
     final center = target.center + translationAt(index, progress);
-    final enterScale = ui.lerpDouble(0.5, 1.0, progress)!.clamp(0.4, 1.15);
-    final scale = enterScale * hoverScale;
+    final scale = _computeGlassPillScale(progress, hoverScale: hoverScale);
     return Rect.fromCenter(
       center: center,
       width: target.width * scale,
       height: target.height * scale,
     );
   }
+}
+
+double _computeGlassPillScale(double progress, {double hoverScale = 1.0}) {
+  final enterScale = ui.lerpDouble(0.5, 1.0, progress)!.clamp(0.4, 1.15);
+  return enterScale * hoverScale;
 }
 
 /// 胶囊页面生长转场起点底色（与统一液态玻璃 `capsule` 档位 [LiquidGlassTokens.morphAnchorColor] 对齐）。
@@ -123,6 +126,74 @@ double _computeGlassPillOpacity({
   return baseOpacity;
 }
 
+Color _resolvePillForegroundColor<T>(
+  GlassPillMenuItem<T> item, {
+  required ColorScheme scheme,
+  required bool isDark,
+  required bool hovered,
+}) {
+  if (item.destructive) return scheme.error;
+  if (hovered) return isDark ? Colors.white : scheme.onPrimaryContainer;
+  return item.highlighted ? scheme.primary : scheme.onSurface;
+}
+
+Widget _buildPillLeadingIcon<T>(
+  GlassPillMenuItem<T> item, {
+  required Color fgColor,
+  required bool isDark,
+  required bool isGlass,
+  required bool hovered,
+  required List<Shadow>? legibilityShadows,
+}) {
+  final badgeColor = item.iconBadgeColor;
+  if (badgeColor == null) {
+    return Icon(
+      item.icon,
+      size: 20,
+      color: fgColor,
+      shadows: legibilityShadows,
+    );
+  }
+
+  final Color badgeFill;
+  final Color badgeBorder;
+  final Color iconColor;
+  if (!isGlass) {
+    badgeFill = badgeColor.withValues(alpha: isDark ? 0.28 : 0.16);
+    badgeBorder = badgeColor.withValues(alpha: isDark ? 0.42 : 0.30);
+    iconColor = isDark
+        ? Color.lerp(badgeColor, Colors.white, 0.36)!
+        : Color.lerp(badgeColor, const Color(0xFF0F172A), 0.12)!;
+  } else if (isDark) {
+    badgeFill = Color.alphaBlend(
+      badgeColor.withValues(alpha: hovered ? 0.34 : 0.28),
+      const Color(0xFF0F172A).withValues(alpha: 0.52),
+    );
+    badgeBorder =
+        Color.lerp(badgeColor, Colors.white, 0.30)!.withValues(alpha: 0.36);
+    iconColor = Color.lerp(badgeColor, Colors.white, 0.38)!;
+  } else {
+    badgeFill = Color.alphaBlend(
+      badgeColor.withValues(alpha: hovered ? 0.22 : 0.18),
+      Colors.white.withValues(alpha: 0.72),
+    );
+    badgeBorder = badgeColor.withValues(alpha: 0.28);
+    iconColor = Color.lerp(badgeColor, const Color(0xFF0F172A), 0.14)!;
+  }
+
+  return Container(
+    width: 30,
+    height: 30,
+    decoration: BoxDecoration(
+      color: badgeFill,
+      shape: BoxShape.circle,
+      border: Border.all(color: badgeBorder, width: 0.8),
+    ),
+    alignment: Alignment.center,
+    child: Icon(item.icon, size: 18, color: iconColor),
+  );
+}
+
 /// 构建单颗胶囊内部内容（图标/彩色圆片 + 文本），供菜单项与页面生长起点淡出共用。
 Widget buildGlassPillContent<T>(
   BuildContext context,
@@ -131,89 +202,39 @@ Widget buildGlassPillContent<T>(
 }) {
   final theme = Theme.of(context);
   final isDark = theme.brightness == Brightness.dark;
-  final scheme = theme.colorScheme;
   final isGlass = LiquidGlassSurface.resolveModeOf(
         context,
         variant: LiquidGlassVariant.capsule,
       ) !=
       LiquidGlassRenderMode.accessibilitySolid;
-  final fgColor = item.destructive
-      ? scheme.error
-      : (hovered
-          ? (isDark ? Colors.white : scheme.onPrimaryContainer)
-          : (item.highlighted ? scheme.primary : scheme.onSurface));
-
+  final fgColor = _resolvePillForegroundColor(
+    item,
+    scheme: theme.colorScheme,
+    isDark: isDark,
+    hovered: hovered,
+  );
   final legibilityShadows = liquidGlassForegroundShadows(
     brightness: theme.brightness,
     isGlass: isGlass,
     blurRadius: 5.5,
   );
-
-  final badgeColor = item.iconBadgeColor;
-  final Widget leadingIcon;
-  if (badgeColor != null) {
-    final Color badgeFill;
-    final Color badgeBorder;
-    final Color iconColor;
-    if (isGlass) {
-      if (isDark) {
-        badgeFill = Color.alphaBlend(
-          badgeColor.withValues(alpha: hovered ? 0.34 : 0.28),
-          const Color(0xFF0F172A).withValues(alpha: 0.52),
-        );
-        badgeBorder =
-            Color.lerp(badgeColor, Colors.white, 0.30)!.withValues(alpha: 0.36);
-        iconColor = Color.lerp(badgeColor, Colors.white, 0.38)!;
-      } else {
-        badgeFill = Color.alphaBlend(
-          badgeColor.withValues(alpha: hovered ? 0.22 : 0.18),
-          Colors.white.withValues(alpha: 0.72),
-        );
-        badgeBorder = badgeColor.withValues(alpha: 0.28);
-        iconColor = Color.lerp(badgeColor, const Color(0xFF0F172A), 0.14)!;
-      }
-    } else {
-      badgeFill = badgeColor.withValues(alpha: isDark ? 0.28 : 0.16);
-      badgeBorder = badgeColor.withValues(alpha: isDark ? 0.42 : 0.30);
-      iconColor = isDark
-          ? Color.lerp(badgeColor, Colors.white, 0.36)!
-          : Color.lerp(badgeColor, const Color(0xFF0F172A), 0.12)!;
-    }
-    leadingIcon = Container(
-      width: 30,
-      height: 30,
-      decoration: BoxDecoration(
-        color: badgeFill,
-        shape: BoxShape.circle,
-        border: Border.all(color: badgeBorder, width: 0.8),
-      ),
-      alignment: Alignment.center,
-      child: Icon(
-        item.icon,
-        size: 18,
-        color: iconColor,
-      ),
-    );
-  } else {
-    leadingIcon = Icon(
-      item.icon,
-      size: 20,
-      color: fgColor,
-      shadows: legibilityShadows,
-    );
-  }
+  final hasBadge = item.iconBadgeColor != null;
 
   return Padding(
-    padding: EdgeInsets.only(
-      left: badgeColor != null ? 12 : 18,
-      right: 20,
-    ),
+    padding: EdgeInsets.only(left: hasBadge ? 12 : 18, right: 20),
     child: Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        leadingIcon,
-        SizedBox(width: badgeColor != null ? 10 : 12),
+        _buildPillLeadingIcon(
+          item,
+          fgColor: fgColor,
+          isDark: isDark,
+          isGlass: isGlass,
+          hovered: hovered,
+          legibilityShadows: legibilityShadows,
+        ),
+        SizedBox(width: hasBadge ? 10 : 12),
         Flexible(
           child: Text(
             item.label,
@@ -342,20 +363,16 @@ PillMenuLayout computePillMenuLayout({
 
   final itemRects = List<Rect>.generate(itemCount, (i) {
     final w = widths[i];
-    final double left;
+    final double rawLeft;
     if (preferredHorizontalAlignment.x > 0.25) {
-      left = (sharedRight - w)
-          .clamp(minLeft, math.max(minLeft, maxRight - w))
-          .toDouble();
+      rawLeft = sharedRight - w;
     } else if (preferredHorizontalAlignment.x < -0.25) {
-      left = sharedLeft
-          .clamp(minLeft, math.max(minLeft, maxRight - w))
-          .toDouble();
+      rawLeft = sharedLeft;
     } else {
-      left = (anchorRect.center.dx - w / 2)
-          .clamp(minLeft, math.max(minLeft, maxRight - w))
-          .toDouble();
+      rawLeft = anchorRect.center.dx - w / 2;
     }
+    final left =
+        rawLeft.clamp(minLeft, math.max(minLeft, maxRight - w)).toDouble();
     return Rect.fromLTWH(
       left,
       top + i * (pillHeight + pillGap),
@@ -553,9 +570,6 @@ GlassPillMenuSession<T> openGlassPillMenu<T>({
   ModalBackPopEntry? popEntry;
   _GlassPillMenuHostEntry? hostEntry;
   OverlayEntry? rootEntry;
-  var rootEntryInserted = false;
-  var rootEntryRemoved = false;
-  var rootEntryDisposed = false;
   var cleanedUp = false;
 
   void releasePopAndComplete(T? result) {
@@ -570,12 +584,6 @@ GlassPillMenuSession<T> openGlassPillMenu<T>({
     }
   }
 
-  void completeClosed() {
-    if (!closedCompleter.isCompleted) {
-      closedCompleter.complete();
-    }
-  }
-
   void finish(T? result) {
     if (cleanedUp) return;
     cleanedUp = true;
@@ -586,21 +594,18 @@ GlassPillMenuSession<T> openGlassPillMenu<T>({
       host._remove(he);
     }
     final re = rootEntry;
+    rootEntry = null;
     if (re != null) {
-      if (rootEntryInserted && !rootEntryRemoved) {
-        rootEntryRemoved = true;
-        re.remove();
-      }
-      if (!rootEntryDisposed) {
-        rootEntryDisposed = true;
-        re.dispose();
-      }
+      re.remove();
+      re.dispose();
     }
     // 同帧取消（浮层 State 尚未挂载）时由这里回收静态模糊图；已挂载时由其 dispose 回收。
     if (!mountedOverlay) {
       blurController?.dispose();
     }
-    completeClosed();
+    if (!closedCompleter.isCompleted) {
+      closedCompleter.complete();
+    }
   }
 
   if (modalRoute != null) {
@@ -652,9 +657,9 @@ GlassPillMenuSession<T> openGlassPillMenu<T>({
     );
     host._insert(hostEntry);
   } else {
-    rootEntry = OverlayEntry(builder: (_) => menuWidget);
-    overlay!.insert(rootEntry);
-    rootEntryInserted = true;
+    final entry = OverlayEntry(builder: (_) => menuWidget);
+    rootEntry = entry;
+    overlay!.insert(entry);
   }
 
   return GlassPillMenuSession<T>._(
@@ -677,7 +682,6 @@ class GlassPillMenuTrigger<T> extends StatefulWidget {
   final Alignment preferredHorizontalAlignment;
   final bool preferUpward;
   final String? tooltip;
-  final double? pressedScale;
   final FloatingAnchorBuilder? floatingAnchorBuilder;
   final ValueChanged<Rect>? onSelectedRect;
   final Widget Function(BuildContext context, bool isOpen) builder;
@@ -690,7 +694,6 @@ class GlassPillMenuTrigger<T> extends StatefulWidget {
     this.preferredHorizontalAlignment = Alignment.topLeft,
     this.preferUpward = false,
     this.tooltip,
-    this.pressedScale,
     this.floatingAnchorBuilder,
     this.onSelectedRect,
   });
@@ -703,7 +706,6 @@ class GlassPillMenuTrigger<T> extends StatefulWidget {
 class _GlassPillMenuTriggerState<T> extends State<GlassPillMenuTrigger<T>> {
   bool _isOpen = false;
   bool _handoffClosing = false;
-  bool _pressed = false;
   Size? _openAnchorSize;
   GlassPillMenuSession<T>? _activeSession;
 
@@ -721,11 +723,6 @@ class _GlassPillMenuTriggerState<T> extends State<GlassPillMenuTrigger<T>> {
     }
     final topLeft = renderBox.localToGlobal(Offset.zero);
     return topLeft & renderBox.size;
-  }
-
-  void _setPressed(bool value) {
-    if (!mounted || widget.pressedScale == null || _pressed == value) return;
-    setState(() => _pressed = value);
   }
 
   GlassPillMenuSession<T>? _open({required bool fromLongPress}) {
@@ -758,7 +755,6 @@ class _GlassPillMenuTriggerState<T> extends State<GlassPillMenuTrigger<T>> {
       onSelectedRect: widget.onSelectedRect,
     );
     setState(() {
-      _pressed = false;
       _isOpen = true;
       _handoffClosing = false;
       _openAnchorSize = anchorRect.size;
@@ -790,7 +786,7 @@ class _GlassPillMenuTriggerState<T> extends State<GlassPillMenuTrigger<T>> {
 
   @override
   Widget build(BuildContext context) {
-    Widget content;
+    final Widget content;
     if (_isOpen &&
         widget.floatingAnchorBuilder != null &&
         _openAnchorSize != null) {
@@ -803,14 +799,6 @@ class _GlassPillMenuTriggerState<T> extends State<GlassPillMenuTrigger<T>> {
       content = widget.builder(context, _isOpen);
     }
 
-    if (widget.pressedScale != null) {
-      content = PressScaleSpring(
-        pressed: _pressed && !_isOpen,
-        pressedScale: widget.pressedScale!,
-        child: content,
-      );
-    }
-
     Widget detector = RawGestureDetector(
       behavior: HitTestBehavior.opaque,
       gestures: <Type, GestureRecognizerFactory>{
@@ -818,11 +806,6 @@ class _GlassPillMenuTriggerState<T> extends State<GlassPillMenuTrigger<T>> {
             GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
           TapGestureRecognizer.new,
           (instance) {
-            instance.onTapDown = (_) {
-              if (!_isOpen) _setPressed(true);
-            };
-            instance.onTapCancel = () => _setPressed(false);
-            instance.onTapUp = (_) => _setPressed(false);
             instance.onTap = () => _open(fromLongPress: false);
           },
         ),
@@ -842,7 +825,6 @@ class _GlassPillMenuTriggerState<T> extends State<GlassPillMenuTrigger<T>> {
               _activeSession?.endScrub(details.globalPosition);
             };
             instance.onLongPressCancel = () {
-              _setPressed(false);
               _activeSession?.cancelScrub();
             };
           },
@@ -1021,11 +1003,6 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
   late final List<AnimationController> _hoverControllers = List.generate(
     widget.items.length,
     (_) => AnimationController.unbounded(vsync: this, value: 1.0),
-    growable: false,
-  );
-  late final List<GlobalKey> _itemKeys = List.generate(
-    widget.items.length,
-    (_) => GlobalKey(),
     growable: false,
   );
   // 使用 VSync 帧时钟驱动 stagger，保证与弹簧动画同步、遵守 timeDilation 并在空闲时零活动 Ticker。
@@ -1286,6 +1263,22 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
     _setHovered(hit);
   }
 
+  void _clearPointerTracking() {
+    _activePointerId = null;
+    _downOnAnchor = false;
+    _downOnBarrier = false;
+    _downPillIndex = null;
+    _downPosition = null;
+  }
+
+  Future<void> _awaitTicker(TickerFuture future) {
+    final done = Completer<void>();
+    future.whenCompleteOrCancel(() {
+      if (!done.isCompleted) done.complete();
+    });
+    return done.future;
+  }
+
   void _select(int index) {
     if (_closing) return;
     final item = widget.items[index];
@@ -1303,9 +1296,7 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
           !widget.canAnimateHandoffBehindPage) {
         _closing = true;
         _selectedIndex = index;
-        _activePointerId = null;
-        _downPillIndex = null;
-        _downPosition = null;
+        _clearPointerTracking();
         _cancelAllStaggers();
         widget.onClosed(item.value);
         return;
@@ -1318,69 +1309,52 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
     _dismiss(item.value);
   }
 
-  Future<void> _dismiss(
-    T? value, {
-    int? selectedIndex,
-    bool handoffToPage = false,
-  }) async {
-    if (_closing) return;
-    _closing = true;
-    _selectedIndex = selectedIndex;
-    _handoffToPage = handoffToPage;
-    _activePointerId = null;
-    _downPillIndex = null;
-    _downPosition = null;
-    _cancelAllStaggers();
-
-    if (!mounted || AppMotion.reduceMotion(context)) {
-      widget.onClosed(value);
+  void _collapsePill(int index, Duration lateBy, Completer<void> done) {
+    if (!mounted) {
+      if (!done.isCompleted) done.complete();
       return;
     }
-    setState(() {});
-
-    final layout = _activeLayout;
-    final wasMidEnter = _pillControllers.any(
-      (c) => c.isAnimating || (c.value > 0.001 && c.value < 0.92),
-    );
-    final pending = <Future<void>>[];
-
-    final scrimDone = Completer<void>();
-    if (handoffToPage) {
-      // 交棒起页时迅速淡出菜单的静态模糊与压暗（90 ms），与 MorphPageRoute 的 22% 压暗
-      // 平滑衔接，避免双重压暗叠加过暗或暗→亮→暗双闪。
-      _scrimController
-          .animateTo(
-            0.0,
-            duration: const Duration(milliseconds: 90),
-            curve: Curves.easeOut,
-          )
-          .whenCompleteOrCancel(() {
-            if (!scrimDone.isCompleted) scrimDone.complete();
-          });
-    } else {
-      _scrimController.reverse().whenCompleteOrCancel(() {
-        if (!scrimDone.isCompleted) scrimDone.complete();
-      });
+    final controller = _pillControllers[index];
+    // 补偿帧量化与子 Ticker 首帧延后（最多 1 帧），确保 3 颗胶囊在 60 Hz 下稳定 <= 200 ms 收完。
+    var startValue = controller.value;
+    var startVelocity = controller.velocity;
+    if (lateBy > Duration.zero) {
+      final dt = (lateBy.inMicroseconds / Duration.microsecondsPerSecond)
+          .clamp(0.0, 0.024);
+      final probe = SpringSimulation(
+        AppMotion.exit,
+        startValue,
+        0.0,
+        startVelocity,
+      );
+      startValue = probe.x(dt);
+      startVelocity = probe.dx(dt);
+      controller.value = startValue;
     }
-    pending.add(scrimDone.future);
-
-    final anchorDone = Completer<void>();
     AppMotion.animateSpring(
-      _anchorController,
+      controller,
       spring: AppMotion.exit,
       to: 0.0,
+      velocity: startVelocity,
       tolerance: AppMotion.exitTolerance,
     ).whenCompleteOrCancel(() {
-      if (!anchorDone.isCompleted) anchorDone.complete();
+      if (!done.isCompleted) done.complete();
     });
-    pending.add(anchorDone.future);
+    _opacityControllers[index].reverse();
+  }
 
+  List<Future<void>> _schedulePillExitStaggers({
+    required PillMenuLayout layout,
+    required int? selectedIndex,
+    required bool wasMidEnter,
+  }) {
     // 收集需要收起的胶囊（选中项停在原地，其余按离触发元素由远到近收起）。
     final collapsingIndices = <int>[
       for (var i = 0; i < widget.items.length; i++)
         if (i != selectedIndex) i,
     ]..sort((a, b) => layout.exitOrder(a).compareTo(layout.exitOrder(b)));
 
+    final pending = <Future<void>>[];
     final exitTasks = <_ScheduledStagger>[];
     for (var order = 0; order < collapsingIndices.length; order++) {
       final index = collapsingIndices[order];
@@ -1394,51 +1368,134 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
 
       final done = Completer<void>();
       pending.add(done.future);
-
-      void startCollapse(Duration lateBy) {
-        if (!mounted) {
-          if (!done.isCompleted) done.complete();
-          return;
-        }
-        // 补偿帧量化与子 Ticker 首帧延后（最多 1 帧），确保 3 颗胶囊在 60 Hz 下稳定 <= 200 ms 收完。
-        var startValue = controller.value;
-        var startVelocity = controller.velocity;
-        if (lateBy > Duration.zero) {
-          final dt = (lateBy.inMicroseconds / Duration.microsecondsPerSecond)
-              .clamp(0.0, 0.024);
-          final probe = SpringSimulation(
-            AppMotion.exit,
-            startValue,
-            0.0,
-            startVelocity,
-          );
-          startValue = probe.x(dt);
-          startVelocity = probe.dx(dt);
-          controller.value = startValue;
-        }
-        AppMotion.animateSpring(
-          controller,
-          spring: AppMotion.exit,
-          to: 0.0,
-          velocity: startVelocity,
-          tolerance: AppMotion.exitTolerance,
-        ).whenCompleteOrCancel(() {
-          if (!done.isCompleted) done.complete();
-        });
-        _opacityControllers[index].reverse();
-      }
-
       // 展开到一半时立即从当前位置与速度反向，避免已起飞的胶囊在等待 stagger 时继续外冲。
-      final delay = wasMidEnter
-          ? Duration.zero
-          : AppMotion.pillExitStagger * order;
-      exitTasks.add(_ScheduledStagger(delay, startCollapse));
+      final delay =
+          wasMidEnter ? Duration.zero : AppMotion.pillExitStagger * order;
+      exitTasks.add(
+        _ScheduledStagger(delay, (lateBy) => _collapsePill(index, lateBy, done)),
+      );
     }
     _scheduleStaggers(exitTasks);
+    return pending;
+  }
+
+  Future<void> _dismiss(
+    T? value, {
+    int? selectedIndex,
+    bool handoffToPage = false,
+  }) async {
+    if (_closing) return;
+    _closing = true;
+    _selectedIndex = selectedIndex;
+    _handoffToPage = handoffToPage;
+    _clearPointerTracking();
+    _cancelAllStaggers();
+
+    if (!mounted || AppMotion.reduceMotion(context)) {
+      widget.onClosed(value);
+      return;
+    }
+    setState(() {});
+
+    final wasMidEnter = _pillControllers.any(
+      (c) => c.isAnimating || (c.value > 0.001 && c.value < 0.92),
+    );
+    // 交棒起页时迅速淡出菜单的静态模糊与压暗（90 ms），与 MorphPageRoute 的 22% 压暗
+    // 平滑衔接，避免双重压暗叠加过暗或暗→亮→暗双闪。
+    final scrimFuture = handoffToPage
+        ? _scrimController.animateTo(
+            0.0,
+            duration: const Duration(milliseconds: 90),
+            curve: Curves.easeOut,
+          )
+        : _scrimController.reverse();
+
+    final pending = <Future<void>>[
+      _awaitTicker(scrimFuture),
+      _awaitTicker(
+        AppMotion.animateSpring(
+          _anchorController,
+          spring: AppMotion.exit,
+          to: 0.0,
+          tolerance: AppMotion.exitTolerance,
+        ),
+      ),
+      ..._schedulePillExitStaggers(
+        layout: _activeLayout,
+        selectedIndex: selectedIndex,
+        wasMidEnter: wasMidEnter,
+      ),
+    ];
 
     await Future.wait(pending);
     // finish 自身幂等，即便期间已 unmount 仍确保 PopEntry 与 OverlayEntry 被彻底回收。
     widget.onClosed(value);
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (!mounted || _closing || _activePointerId != null) return;
+    _activePointerId = event.pointer;
+    _downPosition = event.position;
+    _downPillIndex = null;
+    final hit = _hitTest(event.position);
+    if (hit != null) {
+      _downOnAnchor = false;
+      _downOnBarrier = false;
+      _downPillIndex = hit;
+      _setHovered(hit);
+    } else if (widget.anchorRect.inflate(4).contains(event.position)) {
+      _downOnAnchor = true;
+      _downOnBarrier = false;
+    } else {
+      _downOnAnchor = false;
+      _downOnBarrier = true;
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (!mounted || _closing || event.pointer != _activePointerId) return;
+    // 从空白遮罩按下后拖动不进入扫选态，避免拖过胶囊松手误触。
+    if (_downOnBarrier) return;
+    if (_downOnAnchor &&
+        !widget.anchorRect.inflate(8).contains(event.position)) {
+      _downOnAnchor = false;
+    }
+    _updateHovered(event.position, playTick: true);
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    if (!mounted || _closing || event.pointer != _activePointerId) return;
+    final wasBarrier = _downOnBarrier;
+    final wasAnchor = _downOnAnchor;
+    final downPillIndex = _downPillIndex;
+    final downPosition = _downPosition;
+    _clearPointerTracking();
+    if (wasBarrier) {
+      _dismiss(null);
+      return;
+    }
+    // 短点锁定在按下时的胶囊（与 TapGestureRecognizer 一致）：即使胶囊在
+    // 按下→抬起之间继续飞行，也不会因松手位置重新命中落空或落到相邻胶囊。
+    final isTap = downPosition == null ||
+        (event.position - downPosition).distance <= kTouchSlop;
+    final hit = isTap && downPillIndex != null
+        ? downPillIndex
+        : _hitTest(event.position);
+    if (hit != null) {
+      _select(hit);
+    } else if (wasAnchor &&
+        widget.anchorRect.inflate(8).contains(event.position)) {
+      _dismiss(null);
+    } else {
+      // 从胶囊拖出到空白处松手：保持菜单展开。
+      _setHovered(null);
+    }
+  }
+
+  void _handlePointerCancel(PointerCancelEvent event) {
+    if (!mounted || event.pointer != _activePointerId) return;
+    _clearPointerTracking();
+    _setHovered(null);
   }
 
   @override
@@ -1452,164 +1509,96 @@ class _GlassPillMenuOverlayState<T> extends State<_GlassPillMenuOverlay<T>>
       child: Material(
         type: MaterialType.transparency,
         child: Listener(
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (event) {
-          if (!mounted || _closing || _activePointerId != null) return;
-          _activePointerId = event.pointer;
-          _downPosition = event.position;
-          _downPillIndex = null;
-          final hit = _hitTest(event.position);
-          if (hit != null) {
-            _downOnAnchor = false;
-            _downOnBarrier = false;
-            _downPillIndex = hit;
-            _setHovered(hit);
-          } else if (widget.anchorRect.inflate(4).contains(event.position)) {
-            _downOnAnchor = true;
-            _downOnBarrier = false;
-          } else {
-            _downOnAnchor = false;
-            _downOnBarrier = true;
-          }
-        },
-        onPointerMove: (event) {
-          if (!mounted || _closing || event.pointer != _activePointerId) return;
-          // 从空白遮罩按下后拖动不进入扫选态，避免拖过胶囊松手误触。
-          if (_downOnBarrier) return;
-          if (_downOnAnchor &&
-              !widget.anchorRect.inflate(8).contains(event.position)) {
-            _downOnAnchor = false;
-          }
-          _updateHovered(event.position, playTick: true);
-        },
-        onPointerUp: (event) {
-          if (!mounted || _closing || event.pointer != _activePointerId) return;
-          final wasBarrier = _downOnBarrier;
-          final wasAnchor = _downOnAnchor;
-          final downPillIndex = _downPillIndex;
-          final downPosition = _downPosition;
-          _activePointerId = null;
-          _downOnAnchor = false;
-          _downOnBarrier = false;
-          _downPillIndex = null;
-          _downPosition = null;
-          if (wasBarrier) {
-            _dismiss(null);
-            return;
-          }
-          // 短点锁定在按下时的胶囊（与 TapGestureRecognizer 一致）：即使胶囊在
-          // 按下→抬起之间继续飞行，也不会因松手位置重新命中落空或落到相邻胶囊。
-          final isTap = downPosition == null ||
-              (event.position - downPosition).distance <= kTouchSlop;
-          final hit = isTap && downPillIndex != null
-              ? downPillIndex
-              : _hitTest(event.position);
-          if (hit != null) {
-            _select(hit);
-          } else if (wasAnchor &&
-              widget.anchorRect.inflate(8).contains(event.position)) {
-            _dismiss(null);
-          } else {
-            // 从胶囊拖出到空白处松手：保持菜单展开。
-            _setHovered(null);
-          }
-        },
-        onPointerCancel: (event) {
-          if (!mounted || event.pointer != _activePointerId) return;
-          _activePointerId = null;
-          _downOnAnchor = false;
-          _downOnBarrier = false;
-          _downPillIndex = null;
-          _downPosition = null;
-          _setHovered(null);
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // 1. ~100 ms 静态模糊 + 压暗遮罩（浅色 17%、深色 40%，零 BackdropFilter）。
-            AnimatedBuilder(
-              animation: _scrimController,
-              builder: (context, _) {
-                final t = AppMotion.effectsCurve.transform(
-                  _scrimController.value.clamp(0.0, 1.0),
-                );
-                return StaticBlurBackdrop(
-                  snapshotController: widget.blurController,
-                  blurOpacity: t,
-                  scrimProgress: t,
-                );
-              },
-            ),
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _handlePointerDown,
+          onPointerMove: _handlePointerMove,
+          onPointerUp: _handlePointerUp,
+          onPointerCancel: _handlePointerCancel,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // 1. ~100 ms 静态模糊 + 压暗遮罩（浅色 17%、深色 40%，零 BackdropFilter）。
+              AnimatedBuilder(
+                animation: _scrimController,
+                builder: (context, _) {
+                  final t = AppMotion.effectsCurve.transform(
+                    _scrimController.value.clamp(0.0, 1.0),
+                  );
+                  return StaticBlurBackdrop(
+                    snapshotController: widget.blurController,
+                    blurOpacity: t,
+                    scrimProgress: t,
+                  );
+                },
+              ),
 
-            // 2. 贴合各自内容宽度（高 52 dp、间隔 8 dp）且首帧从触发中心起飞的液态玻璃胶囊列表，
-            //    经共享 BackdropGroup 合并单次 backdrop 采样以控制多胶囊渲染开销。
-            Positioned.fill(
-              child: BackdropGroup(
-                backdropKey: _pillsBackdropKey,
-                child: CustomMultiChildLayout(
-                  delegate: _PillMenuLayoutDelegate(
-                    anchorRect: widget.anchorRect,
-                    screenPadding: media.padding,
-                    itemCount: widget.items.length,
-                    preferredHorizontalAlignment:
-                        widget.preferredHorizontalAlignment,
-                    preferUpward: widget.preferUpward,
-                    spatialAnimations: _pillControllers,
-                    reduceMotion: reduceMotion,
-                    layoutBox: _measuredLayoutBox,
-                    relayout: _spatialRelayout,
-                  ),
-                  children: [
-                    for (var i = 0; i < widget.items.length; i++)
-                      LayoutId(
-                        id: i,
-                        child: _SpringGlassPill<T>(
-                          pillItemKey: ValueKey('glass-pill-item-$i'),
-                          pillBoxKey: _itemKeys[i],
-                          item: widget.items[i],
-                          spatialAnimation: _pillControllers[i],
-                          opacityAnimation: _opacityControllers[i],
-                          hoverAnimation: _hoverControllers[i],
-                          hovered: _hoveredIndex == i,
-                          selected: _selectedIndex == i,
-                          handoffHidden: _handoffToPage && _selectedIndex == i,
-                          closing: _closing,
-                          reduceMotion: reduceMotion,
-                          onSemanticTap: () => _select(i),
+              // 2. 贴合各自内容宽度（高 52 dp、间隔 8 dp）且首帧从触发中心起飞的液态玻璃胶囊列表，
+              //    经共享 BackdropGroup 合并单次 backdrop 采样以控制多胶囊渲染开销。
+              Positioned.fill(
+                child: BackdropGroup(
+                  backdropKey: _pillsBackdropKey,
+                  child: CustomMultiChildLayout(
+                    delegate: _PillMenuLayoutDelegate(
+                      anchorRect: widget.anchorRect,
+                      screenPadding: media.padding,
+                      itemCount: widget.items.length,
+                      preferredHorizontalAlignment:
+                          widget.preferredHorizontalAlignment,
+                      preferUpward: widget.preferUpward,
+                      spatialAnimations: _pillControllers,
+                      reduceMotion: reduceMotion,
+                      layoutBox: _measuredLayoutBox,
+                      relayout: _spatialRelayout,
+                    ),
+                    children: [
+                      for (var i = 0; i < widget.items.length; i++)
+                        LayoutId(
+                          id: i,
+                          child: _SpringGlassPill<T>(
+                            pillItemKey: ValueKey('glass-pill-item-$i'),
+                            item: widget.items[i],
+                            spatialAnimation: _pillControllers[i],
+                            opacityAnimation: _opacityControllers[i],
+                            hoverAnimation: _hoverControllers[i],
+                            hovered: _hoveredIndex == i,
+                            selected: _selectedIndex == i,
+                            handoffHidden: _handoffToPage && _selectedIndex == i,
+                            closing: _closing,
+                            reduceMotion: reduceMotion,
+                            onSemanticTap: () => _select(i),
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-
-            // 3. 遮罩之上保留触发元素清晰副本，由可中断弹簧驱动（+ 旋 45° 成 ×、卡片 1.03x 浮起）。
-            if (widget.floatingAnchorBuilder != null)
-              Positioned.fromRect(
-                rect: widget.anchorRect,
-                child: Semantics(
-                  onTap: () => _dismiss(null),
-                  child: AnimatedBuilder(
-                    animation: _anchorController,
-                    builder: (context, _) {
-                      final progress =
-                          reduceMotion ? 1.0 : _anchorController.value;
-                      return widget.floatingAnchorBuilder!(context, progress);
-                    },
+                    ],
                   ),
                 ),
               ),
-          ],
+
+              // 3. 遮罩之上保留触发元素清晰副本，由可中断弹簧驱动（+ 旋 45° 成 ×、卡片 1.03x 浮起）。
+              if (widget.floatingAnchorBuilder != null)
+                Positioned.fromRect(
+                  rect: widget.anchorRect,
+                  child: Semantics(
+                    onTap: () => _dismiss(null),
+                    child: AnimatedBuilder(
+                      animation: _anchorController,
+                      builder: (context, _) {
+                        final progress =
+                            reduceMotion ? 1.0 : _anchorController.value;
+                        return widget.floatingAnchorBuilder!(context, progress);
+                      },
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-    ),
     );
   }
 }
 
 class _SpringGlassPill<T> extends StatelessWidget {
   final Key pillItemKey;
-  final GlobalKey pillBoxKey;
   final GlassPillMenuItem<T> item;
   final Animation<double> spatialAnimation;
   final Animation<double> opacityAnimation;
@@ -1623,7 +1612,6 @@ class _SpringGlassPill<T> extends StatelessWidget {
 
   const _SpringGlassPill({
     required this.pillItemKey,
-    required this.pillBoxKey,
     required this.item,
     required this.spatialAnimation,
     required this.opacityAnimation,
@@ -1636,61 +1624,78 @@ class _SpringGlassPill<T> extends StatelessWidget {
     required this.onSemanticTap,
   });
 
+  Color? _resolveHoverTintOverlay({
+    required ColorScheme scheme,
+    required bool isDark,
+    required bool isGlass,
+  }) {
+    if (!hovered) return null;
+    if (item.destructive) {
+      final alpha = isDark ? 0.30 : (isGlass ? 0.16 : 0.14);
+      return scheme.error.withValues(alpha: alpha);
+    }
+    if (isDark) return scheme.primary.withValues(alpha: 0.30);
+    if (isGlass) return scheme.primary.withValues(alpha: 0.16);
+    return scheme.primaryContainer.withValues(alpha: 0.88);
+  }
+
+  BoxDecoration? _resolveHoveredDecoration({
+    required ColorScheme scheme,
+    required bool isDark,
+    required bool isGlass,
+    required BorderRadius pillRadius,
+  }) {
+    if (!hovered) return null;
+    final Color borderColor;
+    if (!isGlass) {
+      borderColor = (item.destructive ? scheme.error : scheme.primary)
+          .withValues(alpha: 0.72);
+    } else if (item.destructive) {
+      borderColor = scheme.error.withValues(alpha: isDark ? 0.65 : 0.55);
+    } else {
+      borderColor = isDark
+          ? Colors.white.withValues(alpha: 0.40)
+          : scheme.primary.withValues(alpha: 0.45);
+    }
+    return BoxDecoration(
+      borderRadius: pillRadius,
+      gradient: isGlass
+          ? LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.white.withValues(alpha: isDark ? 0.18 : 0.42),
+                Colors.transparent,
+              ],
+            )
+          : null,
+      border: Border.all(color: borderColor, width: isGlass ? 1.1 : 1.25),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final scheme = theme.colorScheme;
-    final glassMode = LiquidGlassSurface.resolveModeOf(
-      context,
-      variant: LiquidGlassVariant.capsule,
-    );
-    final isGlass = glassMode != LiquidGlassRenderMode.accessibilitySolid;
+    final isGlass = LiquidGlassSurface.resolveModeOf(
+          context,
+          variant: LiquidGlassVariant.capsule,
+        ) !=
+        LiquidGlassRenderMode.accessibilitySolid;
     final pillRadius = BorderRadius.circular(kGlassPillHeight / 2);
 
-    final Color? hoverTintOverlay = !hovered
-        ? null
-        : (item.destructive
-            ? scheme.error.withValues(
-                alpha: isDark ? 0.30 : (isGlass ? 0.16 : 0.14),
-              )
-            : (isDark
-                ? scheme.primary.withValues(alpha: 0.30)
-                : (isGlass
-                    ? scheme.primary.withValues(alpha: 0.16)
-                    : scheme.primaryContainer.withValues(alpha: 0.88))));
-
-    final BoxDecoration? hoveredDecoration = !hovered
-        ? null
-        : (isGlass
-            ? BoxDecoration(
-                borderRadius: pillRadius,
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.white.withValues(alpha: isDark ? 0.18 : 0.42),
-                    Colors.transparent,
-                  ],
-                ),
-                border: Border.all(
-                  color: item.destructive
-                      ? scheme.error.withValues(alpha: isDark ? 0.65 : 0.55)
-                      : (isDark
-                          ? Colors.white.withValues(alpha: 0.40)
-                          : scheme.primary.withValues(alpha: 0.45)),
-                  width: 1.1,
-                ),
-              )
-            : BoxDecoration(
-                borderRadius: pillRadius,
-                border: Border.all(
-                  color: item.destructive
-                      ? scheme.error.withValues(alpha: 0.72)
-                      : scheme.primary.withValues(alpha: 0.72),
-                  width: 1.25,
-                ),
-              ));
+    final hoverTintOverlay = _resolveHoverTintOverlay(
+      scheme: scheme,
+      isDark: isDark,
+      isGlass: isGlass,
+    );
+    final hoveredDecoration = _resolveHoveredDecoration(
+      scheme: scheme,
+      isDark: isDark,
+      isGlass: isGlass,
+      pillRadius: pillRadius,
+    );
 
     // 保留高度 52 dp 的内层 Container 承载内容与悬停高光边（使用 foregroundDecoration 避免
     // 悬停切边框时引入布局内边距抖动），并在动画帧间复用以零重建子内容。
@@ -1711,8 +1716,7 @@ class _SpringGlassPill<T> extends StatelessWidget {
       builder: (context, child) {
         final p = reduceMotion ? 1.0 : spatialAnimation.value;
         final hoverScale = reduceMotion ? 1.0 : hoverAnimation.value;
-        final enterScale = ui.lerpDouble(0.5, 1.0, p)!.clamp(0.4, 1.15);
-        final scale = enterScale * hoverScale;
+        final scale = _computeGlassPillScale(p, hoverScale: hoverScale);
 
         final opacity = _computeGlassPillOpacity(
           opacityProgress: opacityAnimation.value,
@@ -1733,26 +1737,20 @@ class _SpringGlassPill<T> extends StatelessWidget {
           child: Transform.scale(
             scale: scale,
             alignment: Alignment.center,
-            child: KeyedSubtree(
+            child: Semantics(
               key: pillItemKey,
-              child: Semantics(
-                container: true,
-                button: true,
-                excludeSemantics: true,
-                label: item.label,
-                onTap: onSemanticTap,
-                child: SizedBox(
-                  key: pillBoxKey,
-                  height: kGlassPillHeight,
-                  child: LiquidGlassSurface(
-                    variant: LiquidGlassVariant.capsule,
-                    borderRadius: pillRadius,
-                    grouped: true,
-                    backdropEnabled: backdropActive,
-                    tintOverlay: hoverTintOverlay,
-                    child: child!,
-                  ),
-                ),
+              container: true,
+              button: true,
+              excludeSemantics: true,
+              label: item.label,
+              onTap: onSemanticTap,
+              child: LiquidGlassSurface(
+                variant: LiquidGlassVariant.capsule,
+                borderRadius: pillRadius,
+                grouped: true,
+                backdropEnabled: backdropActive,
+                tintOverlay: hoverTintOverlay,
+                child: child!,
               ),
             ),
           ),

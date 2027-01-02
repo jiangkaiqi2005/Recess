@@ -34,14 +34,43 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
   Course? _initialCourse;
   List<CoursePlatform>? _initialPlatforms;
 
+  bool get _isCopy => widget.courseId?.startsWith('copy:') ?? false;
+  bool get _isEdit =>
+      widget.courseId != null && widget.courseId!.isNotEmpty && !_isCopy;
+  bool get _isFullWeek => isFullWeekCourseEdit(widget.courseId);
+
+  String get _appBarTitle {
+    if (_isFullWeek) return '编辑整周课';
+    return _isEdit ? '编辑课程' : '添加课程';
+  }
+
+  void _initFormOnce(Course initial) {
+    if (_initialized) return;
+    _initialized = true;
+    _initialCourse = initial;
+    Future.microtask(() async {
+      if (!mounted) return;
+      ref.read(courseFormProvider.notifier).init(initial, fullWeek: _isFullWeek);
+      setState(() => _formReady = true);
+      await ref.read(coursePlatformsFormProvider.notifier).init(
+            semesterId: initial.semesterId,
+            courseName: initial.name,
+            originalName: initial.id.isEmpty ? null : initial.name,
+          );
+      if (!mounted) return;
+      setState(() {
+        _initialPlatforms = List.unmodifiable(
+          ref.read(coursePlatformsFormProvider),
+        );
+      });
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final initAsync = ref.watch(courseInitialProvider(widget.courseId));
-    final isCopy = widget.courseId?.startsWith('copy:') ?? false;
-    final isEdit =
-        widget.courseId != null && widget.courseId!.isNotEmpty && !isCopy;
-    final fullWeek = isFullWeekCourseEdit(widget.courseId);
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     // 由页面持有表单与平台两个 autoDispose notifier，既避免 init 微任务与首帧挂载之间
     // 被回收重置，也避免平台区块滚出视口时丢失已加载草稿；监听 .notifier 不触发重建。
     ref.watch(courseFormProvider.notifier);
@@ -64,13 +93,20 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.only(left: 14),
-              child: _CloseCircleButton(
+              child: _AppBarCircleButton(
+                buttonKey: const Key('course-edit-close-button'),
+                tooltip: '关闭',
+                backgroundColor: colorScheme.surface,
+                borderSide: BorderSide(color: colorScheme.outlineVariant),
+                icon: Icons.close,
+                iconSize: 19,
+                iconColor: colorScheme.onSurfaceVariant,
                 onPressed: () => Navigator.maybePop(context),
               ),
             ),
           ),
           title: Text(
-            fullWeek ? '编辑整周课' : (isEdit ? '编辑课程' : '添加课程'),
+            _appBarTitle,
             style: theme.textTheme.titleMedium?.copyWith(
               fontSize: 16,
               fontWeight: FontWeight.w700,
@@ -103,28 +139,7 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
                   ref.invalidate(courseInitialProvider(widget.courseId)),
             ),
             data: (initial) {
-              if (!_initialized) {
-                _initialized = true;
-                _initialCourse = initial;
-                Future.microtask(() async {
-                  if (!mounted) return;
-                  ref
-                      .read(courseFormProvider.notifier)
-                      .init(initial, fullWeek: fullWeek);
-                  setState(() => _formReady = true);
-                  await ref.read(coursePlatformsFormProvider.notifier).init(
-                        semesterId: initial.semesterId,
-                        courseName: initial.name,
-                        originalName: initial.id.isEmpty ? null : initial.name,
-                      );
-                  if (!mounted) return;
-                  setState(() {
-                    _initialPlatforms = List.unmodifiable(
-                      ref.read(coursePlatformsFormProvider),
-                    );
-                  });
-                });
-              }
+              _initFormOnce(initial);
               // 等待微任务把真实 initial 写入 courseFormProvider 后再首次挂载表单，
               // 彻底消除第 0 帧默认占位态（周一 1–2 节/空名）闪动与入页伪下落弹簧动画。
               if (!_formReady) {
@@ -132,8 +147,8 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
               }
               return CourseFormBody(
                 initial: initial,
-                isEdit: isEdit,
-                fullWeek: fullWeek,
+                isEdit: _isEdit,
+                fullWeek: _isFullWeek,
               );
             },
           ),
@@ -180,16 +195,13 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
           showMessage(context, '请先在「学期管理」中创建学期');
         case true:
           AppHaptics.success();
-          final isCopy = widget.courseId?.startsWith('copy:') ?? false;
-          final isEdit =
-              widget.courseId != null && widget.courseId!.isNotEmpty && !isCopy;
           final initial = _initialCourse;
-          if (isEdit &&
+          if (_isEdit &&
               initial != null &&
               didCourseSlotChange(
                 initial: initial,
                 saved: course,
-                fullWeek: isFullWeekCourseEdit(widget.courseId),
+                fullWeek: _isFullWeek,
               )) {
             // 编辑已存在课程且变更了星期/节次/周次：旧网格位置已过期，退出走 0.92 淡出。
             PageMorphCoordinator.invalidateCurrentReturnTarget(context);
@@ -203,35 +215,51 @@ class _CourseEditScreenState extends ConsumerState<CourseEditScreen> {
   }
 }
 
-/// 顶栏左侧 36×36 圆形关闭钮（使用 Material CircleBorder，避免与 8 颗色板圆形 Container 混淆）。
-class _CloseCircleButton extends StatelessWidget {
+/// 顶栏 36×36 圆形操作钮（使用 Material CircleBorder，避免与 8 颗色板圆形 Container 混淆）。
+class _AppBarCircleButton extends StatelessWidget {
+  final Key buttonKey;
+  final String tooltip;
+  final Color backgroundColor;
+  final BorderSide borderSide;
+  final double elevation;
+  final Color? shadowColor;
+  final IconData icon;
+  final double iconSize;
+  final Color iconColor;
   final VoidCallback onPressed;
-  const _CloseCircleButton({required this.onPressed});
+
+  const _AppBarCircleButton({
+    required this.buttonKey,
+    required this.tooltip,
+    required this.backgroundColor,
+    this.borderSide = BorderSide.none,
+    this.elevation = 0,
+    this.shadowColor,
+    required this.icon,
+    required this.iconSize,
+    required this.iconColor,
+    required this.onPressed,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return Tooltip(
-      message: '关闭',
+      message: tooltip,
       child: TactilePress(
         pressedScale: 0.92,
         child: Material(
-          key: const Key('course-edit-close-button'),
-          color: colorScheme.surface,
-          shape: CircleBorder(
-            side: BorderSide(color: colorScheme.outlineVariant),
-          ),
+          key: buttonKey,
+          color: backgroundColor,
+          elevation: elevation,
+          shadowColor: shadowColor,
+          shape: CircleBorder(side: borderSide),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: onPressed,
             child: SizedBox.square(
               dimension: 36,
-              child: Icon(
-                Icons.close,
-                size: 19,
-                color: colorScheme.onSurfaceVariant,
-              ),
+              child: Icon(icon, size: iconSize, color: iconColor),
             ),
           ),
         ),
@@ -260,36 +288,18 @@ class _SaveCircleButton extends ConsumerWidget {
       initialPlatforms: initialPlatforms,
     );
     final colorScheme = Theme.of(context).colorScheme;
-    final backgroundColor =
-        isDirty ? colorScheme.primary : colorScheme.primaryContainer;
-    final foregroundColor =
-        isDirty ? colorScheme.onPrimary : colorScheme.onPrimaryContainer;
-
-    return Tooltip(
-      message: '保存',
-      child: TactilePress(
-        pressedScale: 0.92,
-        child: Material(
-          key: const Key('course-edit-save-button'),
-          color: backgroundColor,
-          elevation: isDirty ? 2 : 0,
-          shadowColor: colorScheme.primary.withAlpha(90),
-          shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onPressed,
-            child: SizedBox.square(
-              dimension: 36,
-              child: Icon(
-                Icons.check,
-                size: 20,
-                color: foregroundColor,
-              ),
-            ),
-          ),
-        ),
-      ),
+    return _AppBarCircleButton(
+      buttonKey: const Key('course-edit-save-button'),
+      tooltip: '保存',
+      backgroundColor:
+          isDirty ? colorScheme.primary : colorScheme.primaryContainer,
+      elevation: isDirty ? 2 : 0,
+      shadowColor: colorScheme.primary.withAlpha(90),
+      icon: Icons.check,
+      iconSize: 20,
+      iconColor:
+          isDirty ? colorScheme.onPrimary : colorScheme.onPrimaryContainer,
+      onPressed: onPressed,
     );
   }
 }
@@ -561,6 +571,11 @@ class _SoftCompactField extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final fillColor = AppColors.surfaceMuted(theme.brightness);
 
+    OutlineInputBorder border(Color color) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(13),
+          borderSide: BorderSide(color: color, width: 1.5),
+        );
+
     return TextField(
       controller: controller,
       textInputAction: TextInputAction.next,
@@ -579,18 +594,9 @@ class _SoftCompactField extends StatelessWidget {
         isDense: true,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: const BorderSide(color: Colors.transparent, width: 1.5),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: const BorderSide(color: Colors.transparent, width: 1.5),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(13),
-          borderSide: BorderSide(color: colorScheme.primary, width: 1.5),
-        ),
+        border: border(Colors.transparent),
+        enabledBorder: border(Colors.transparent),
+        focusedBorder: border(colorScheme.primary),
       ),
     );
   }

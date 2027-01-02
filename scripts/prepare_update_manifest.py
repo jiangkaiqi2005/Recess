@@ -10,7 +10,7 @@ from pathlib import Path
 def prepare(directory: Path, tag: str, notes: str) -> dict:
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise ValueError("A stable vX.Y.Z tag is required")
-    release_url = f"https://github.com/jiangkaiqi2005/recess/releases"
+    release_url = "https://github.com/jiangkaiqi2005/recess/releases"
     assets = []
     # Universal first, preserving the selection behavior of pre-optimization apps.
     for abi in ("android", "arm64-v8a", "armeabi-v7a", "x86_64"):

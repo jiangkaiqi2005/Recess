@@ -36,7 +36,6 @@ List<int> _weeksFromCsv(String weeks) => weeks.isEmpty
     ? const []
     : weeks
         .split(',')
-        .where((e) => e.isNotEmpty)
         .map((e) => int.tryParse(e.trim()))
         .whereType<int>()
         .toList();
@@ -80,7 +79,7 @@ extension CourseDomainMapper on Course {
         startTime: Value(startTime),
         endTime: Value(endTime),
         useExplicitTimes: Value(useExplicitTimes),
-        weeks: Value(weeks.isEmpty ? '' : weeks.join(',')),
+        weeks: Value(weeks.join(',')),
         colorValue: Value(colorValue),
         notes: Value(notes),
       );

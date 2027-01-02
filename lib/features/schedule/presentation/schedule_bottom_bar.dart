@@ -17,62 +17,46 @@ BoxDecoration buildScheduleDockIndicatorDecoration({
   required bool isGlass,
 }) {
   final isDark = brightness == Brightness.dark;
-  if (isGlass) {
-    return isDark
-        ? BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                const Color(0xFF8AAEFF).withValues(alpha: 0.34),
-                const Color(0xFF648EE8).withValues(alpha: 0.20),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.28),
-              width: 0.8,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.36),
-                blurRadius: 12,
-                offset: const Offset(0, 3),
-              ),
-            ],
-          )
-        : BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.white.withValues(alpha: 0.82),
-                const Color(0xFFE8F1FF).withValues(alpha: 0.58),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: Colors.white.withValues(alpha: 0.92),
-              width: 0.9,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF182033).withValues(alpha: 0.10),
-                blurRadius: 10,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          );
+  if (!isGlass) {
+    return BoxDecoration(
+      color: isDark
+          ? scheme.primaryContainer.withValues(alpha: 0.94)
+          : scheme.primaryContainer,
+      borderRadius: BorderRadius.circular(24),
+      border: Border.all(
+        color: scheme.primary.withValues(alpha: isDark ? 0.36 : 0.24),
+        width: 1.0,
+      ),
+    );
   }
   return BoxDecoration(
-    color: isDark
-        ? scheme.primaryContainer.withValues(alpha: 0.94)
-        : scheme.primaryContainer,
+    gradient: LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: isDark
+          ? [
+              const Color(0xFF8AAEFF).withValues(alpha: 0.34),
+              const Color(0xFF648EE8).withValues(alpha: 0.20),
+            ]
+          : [
+              Colors.white.withValues(alpha: 0.82),
+              const Color(0xFFE8F1FF).withValues(alpha: 0.58),
+            ],
+    ),
     borderRadius: BorderRadius.circular(24),
     border: Border.all(
-      color: scheme.primary.withValues(alpha: isDark ? 0.36 : 0.24),
-      width: 1.0,
+      color: Colors.white.withValues(alpha: isDark ? 0.28 : 0.92),
+      width: isDark ? 0.8 : 0.9,
     ),
+    boxShadow: [
+      BoxShadow(
+        color: isDark
+            ? Colors.black.withValues(alpha: 0.36)
+            : const Color(0xFF182033).withValues(alpha: 0.10),
+        blurRadius: isDark ? 12 : 10,
+        offset: Offset(0, isDark ? 3 : 2),
+      ),
+    ],
   );
 }
 
@@ -190,28 +174,44 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     }
   }
 
-  void _handleLongPressScheduleStart(LongPressStartDetails details) {
+  RulerDockSnapshot _captureDockSnapshot() => RulerDockSnapshot.capture(
+        zoomController: widget.zoomController,
+        currentWeek: widget.currentWeek,
+        semesterStart: widget.semesterStart,
+        now: widget.now,
+      );
+
+  void _openRulerFromSchedule({Offset? fingerGlobalPos}) {
     if (widget.weekRulerController.isVisible) return;
     _setSchedulePressed(false);
     AppHaptics.open();
+    // 必须在 onPrepareOpenRuler 退出单日态前捕获 originWeek 与底栏快照。
     final originWeek = widget.zoomController.isZoomed
         ? widget.zoomController.focusedWeek
         : widget.selectedWeek;
-    final snapshot = RulerDockSnapshot.capture(
-      zoomController: widget.zoomController,
-      currentWeek: widget.currentWeek,
-      semesterStart: widget.semesterStart,
-      now: widget.now,
-    );
+    final snapshot = _captureDockSnapshot();
     widget.onPrepareOpenRuler();
-    widget.weekRulerController.openFromLongPress(
-      originWeek: originWeek,
-      totalWeeks: widget.totalWeeks,
-      fingerGlobalPos: details.globalPosition,
-      reduceMotion: AppMotion.reduceMotion(context),
-      dockSnapshot: snapshot,
-    );
+    final reduceMotion = AppMotion.reduceMotion(context);
+    if (fingerGlobalPos != null) {
+      widget.weekRulerController.openFromLongPress(
+        originWeek: originWeek,
+        totalWeeks: widget.totalWeeks,
+        fingerGlobalPos: fingerGlobalPos,
+        reduceMotion: reduceMotion,
+        dockSnapshot: snapshot,
+      );
+    } else {
+      widget.weekRulerController.openPinned(
+        originWeek: originWeek,
+        totalWeeks: widget.totalWeeks,
+        reduceMotion: reduceMotion,
+        dockSnapshot: snapshot,
+      );
+    }
   }
+
+  void _handleLongPressScheduleStart(LongPressStartDetails details) =>
+      _openRulerFromSchedule(fingerGlobalPos: details.globalPosition);
 
   void _handleLongPressScheduleMove(LongPressMoveUpdateDetails details) {
     if (!mounted) return;
@@ -239,27 +239,7 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     );
   }
 
-  void _handleSemanticsLongPressSchedule() {
-    if (widget.weekRulerController.isVisible) return;
-    _setSchedulePressed(false);
-    AppHaptics.open();
-    final originWeek = widget.zoomController.isZoomed
-        ? widget.zoomController.focusedWeek
-        : widget.selectedWeek;
-    final snapshot = RulerDockSnapshot.capture(
-      zoomController: widget.zoomController,
-      currentWeek: widget.currentWeek,
-      semesterStart: widget.semesterStart,
-      now: widget.now,
-    );
-    widget.onPrepareOpenRuler();
-    widget.weekRulerController.openPinned(
-      originWeek: originWeek,
-      totalWeeks: widget.totalWeeks,
-      reduceMotion: AppMotion.reduceMotion(context),
-      dockSnapshot: snapshot,
-    );
-  }
+  void _handleSemanticsLongPressSchedule() => _openRulerFromSchedule();
 
   void _handleTapToday() {
     if (widget.weekRulerController.isVisible) return;
@@ -353,12 +333,7 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     final dockContent = AnimatedBuilder(
       animation: widget.zoomController.repaintListenable,
       builder: (context, _) {
-        final snapshot = RulerDockSnapshot.capture(
-          zoomController: widget.zoomController,
-          currentWeek: widget.currentWeek,
-          semesterStart: widget.semesterStart,
-          now: widget.now,
-        );
+        final snapshot = _captureDockSnapshot();
         final onToday = widget.zoomController.clampedZoom >= 0.5;
         // 规格 §4.3：单日态下「课表」段始终显示「课表」；
         // 缩回停稳后若查看周不是当前周，再原位滚变成「回本周」。
@@ -438,29 +413,24 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
                     padding: EdgeInsets.only(
                       bottom: safeBottom + ScheduleBottomBar.bottomMargin,
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 192×56 悬浮双段液态玻璃胶囊（移除后方 88% 淡出遮罩，允许彩块直接滑过）
-                        GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onHorizontalDragStart: _onDockDragStart,
-                          onHorizontalDragUpdate: _onDockDragUpdate,
-                          onHorizontalDragEnd: _onDockDragEnd,
-                          onHorizontalDragCancel: _onDockDragCancel,
-                          child: SizedBox(
-                            key: const Key('schedule-dock-capsule'),
-                            width: ScheduleBottomBar.dockWidth,
-                            height: ScheduleBottomBar.dockHeight,
-                            child: LiquidGlassSurface(
-                              variant: LiquidGlassVariant.capsule,
-                              borderRadius: BorderRadius.circular(28),
-                              backdropEnabled: !rulerVisible,
-                              child: child!,
-                            ),
-                          ),
+                    // 192×56 悬浮双段液态玻璃胶囊（移除后方 88% 淡出遮罩，允许彩块直接滑过）
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onHorizontalDragStart: _onDockDragStart,
+                      onHorizontalDragUpdate: _onDockDragUpdate,
+                      onHorizontalDragEnd: _onDockDragEnd,
+                      onHorizontalDragCancel: _onDockDragCancel,
+                      child: SizedBox(
+                        key: const Key('schedule-dock-capsule'),
+                        width: ScheduleBottomBar.dockWidth,
+                        height: ScheduleBottomBar.dockHeight,
+                        child: LiquidGlassSurface(
+                          variant: LiquidGlassVariant.capsule,
+                          borderRadius: BorderRadius.circular(28),
+                          backdropEnabled: !rulerVisible,
+                          child: child!,
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -473,22 +443,26 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     );
   }
 
-  Widget _buildScheduleSegment({
-    required BuildContext context,
+  ({
+    Color fgColor,
+    Color onFilledColor,
+    List<Shadow>? shadows,
+    TextStyle? labelStyle,
+  }) _resolveSegmentStyle(
+    BuildContext context, {
     required bool selected,
-    required BackToCurrentDirection direction,
+    required bool emphasizeLabel,
     required bool isGlass,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final isReturn = direction != BackToCurrentDirection.none;
     final fgColor = scheduleDockSegmentForegroundColor(
       scheme: scheme,
       brightness: theme.brightness,
       selected: selected,
       isGlass: isGlass,
     );
-    final textShadows = liquidGlassForegroundShadows(
+    final shadows = liquidGlassForegroundShadows(
       brightness: theme.brightness,
       isGlass: isGlass,
     );
@@ -496,8 +470,29 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
       fontSize: 14,
       height: 1.15,
       color: fgColor,
-      fontWeight: selected || isReturn ? FontWeight.w600 : FontWeight.w500,
-      shadows: textShadows,
+      fontWeight: emphasizeLabel ? FontWeight.w600 : FontWeight.w500,
+      shadows: shadows,
+    );
+    return (
+      fgColor: fgColor,
+      onFilledColor: scheme.onPrimary,
+      shadows: shadows,
+      labelStyle: labelStyle,
+    );
+  }
+
+  Widget _buildScheduleSegment({
+    required BuildContext context,
+    required bool selected,
+    required BackToCurrentDirection direction,
+    required bool isGlass,
+  }) {
+    final isReturn = direction != BackToCurrentDirection.none;
+    final style = _resolveSegmentStyle(
+      context,
+      selected: selected,
+      emphasizeLabel: selected || isReturn,
+      isGlass: isGlass,
     );
 
     return SizedBox(
@@ -546,9 +541,9 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
               child: _RollingScheduleSegmentContent(
                 selected: selected,
                 direction: direction,
-                fgColor: fgColor,
-                labelStyle: labelStyle,
-                iconShadows: textShadows,
+                fgColor: style.fgColor,
+                labelStyle: style.labelStyle,
+                iconShadows: style.shadows,
               ),
             ),
           ),
@@ -564,24 +559,11 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
     required int iconDay,
     required bool isGlass,
   }) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final fgColor = scheduleDockSegmentForegroundColor(
-      scheme: scheme,
-      brightness: theme.brightness,
+    final style = _resolveSegmentStyle(
+      context,
       selected: selected,
+      emphasizeLabel: selected,
       isGlass: isGlass,
-    );
-    final textShadows = liquidGlassForegroundShadows(
-      brightness: theme.brightness,
-      isGlass: isGlass,
-    );
-    final labelStyle = theme.textTheme.labelLarge?.copyWith(
-      fontSize: 14,
-      height: 1.15,
-      color: fgColor,
-      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-      shadows: textShadows,
     );
 
     return SizedBox(
@@ -611,10 +593,50 @@ class _ScheduleBottomBarState extends State<ScheduleBottomBar> {
                 alternateLabel: alternateLabel,
                 todayDay: widget.now.day,
                 alternateDay: iconDay,
-                fgColor: fgColor,
-                onFilledColor: scheme.onPrimary,
-                labelStyle: labelStyle,
+                fgColor: style.fgColor,
+                onFilledColor: style.onFilledColor,
+                labelStyle: style.labelStyle,
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DockSegmentRow extends StatelessWidget {
+  final Widget leading;
+  final String label;
+  final TextStyle? labelStyle;
+
+  const _DockSegmentRow({
+    super.key,
+    required this.leading,
+    required this.label,
+    required this.labelStyle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.expand(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                leading,
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: labelStyle,
+                ),
+              ],
             ),
           ),
         ),
@@ -665,41 +687,22 @@ class _RollingScheduleSegmentContentState
     }
   }
 
-  Widget _centeredRow({
+  Widget _iconRow({
     required Key key,
     required IconData icon,
     required String label,
-  }) {
-    return SizedBox.expand(
-      key: key,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 18,
-                  color: widget.fgColor,
-                  shadows: widget.iconShadows,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: widget.labelStyle,
-                ),
-              ],
-            ),
-          ),
+  }) =>
+      _DockSegmentRow(
+        key: key,
+        leading: Icon(
+          icon,
+          size: 18,
+          color: widget.fgColor,
+          shadows: widget.iconShadows,
         ),
-      ),
-    );
-  }
+        label: label,
+        labelStyle: widget.labelStyle,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -711,21 +714,18 @@ class _RollingScheduleSegmentContentState
         ? Icons.arrow_forward_rounded
         : Icons.arrow_back_rounded;
 
-    final scheduleRow = _centeredRow(
-      key: const Key('schedule-segment-normal-row'),
-      icon: scheduleIcon,
-      label: '课表',
-    );
-    final returnRow = _centeredRow(
-      key: const Key('schedule-segment-return-row'),
-      icon: arrowIcon,
-      label: '回本周',
-    );
-
     return _RollingSegmentSwap(
       showSecondary: isReturn,
-      primary: scheduleRow,
-      secondary: returnRow,
+      primary: _iconRow(
+        key: const Key('schedule-segment-normal-row'),
+        icon: scheduleIcon,
+        label: '课表',
+      ),
+      secondary: _iconRow(
+        key: const Key('schedule-segment-return-row'),
+        icon: arrowIcon,
+        label: '回本周',
+      ),
     );
   }
 }
@@ -779,51 +779,32 @@ class _RollingTodaySegmentContentState
     }
   }
 
-  Widget _centeredRow({
+  Widget _calendarRow({
     required Key key,
     required int day,
     required String label,
-  }) {
-    return SizedBox.expand(
-      key: key,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TodayCalendarIcon(
-                  day: day,
-                  filled: widget.selected,
-                  color: widget.fgColor,
-                  onFilledColor: widget.onFilledColor,
-                ),
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: widget.labelStyle,
-                ),
-              ],
-            ),
-          ),
+  }) =>
+      _DockSegmentRow(
+        key: key,
+        leading: TodayCalendarIcon(
+          day: day,
+          filled: widget.selected,
+          color: widget.fgColor,
+          onFilledColor: widget.onFilledColor,
         ),
-      ),
-    );
-  }
+        label: label,
+        labelStyle: widget.labelStyle,
+      );
 
   @override
   Widget build(BuildContext context) {
     final showAlternate = widget.alternateLabel != null;
-    final todayRow = _centeredRow(
+    final todayRow = _calendarRow(
       key: const Key('today-segment-normal-row'),
       day: widget.todayDay,
       label: '今日',
     );
-    final alternateRow = _centeredRow(
+    final alternateRow = _calendarRow(
       key: const Key('today-segment-weekday-row'),
       day: showAlternate ? widget.alternateDay : _lastAlternateDay,
       label: widget.alternateLabel ?? _lastAlternateLabel,

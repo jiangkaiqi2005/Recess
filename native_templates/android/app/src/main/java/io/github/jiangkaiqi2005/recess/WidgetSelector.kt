@@ -133,7 +133,7 @@ object WidgetSelector {
             title = title,
             mode = WidgetDisplayMode.NEXT,
             occurrences = listOf(next),
-            nextRefresh = nextRefreshAt(now, occurrences, midnight),
+            nextRefresh = midnight,
             capsule = capsuleFor(today, next.date)
         )
     }
@@ -182,8 +182,7 @@ object WidgetSelector {
             ?: return null
         return occurrences
             .filter { it.date == nextDate }
-            .sortedWith(sectionOrder)
-            .firstOrNull()
+            .minWithOrNull(sectionOrder)
     }
 
     private fun capsuleFor(today: LocalDate, next: LocalDate): String {

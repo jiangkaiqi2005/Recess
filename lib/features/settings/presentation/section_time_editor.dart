@@ -11,6 +11,10 @@ import '../domain/section_time_shift.dart';
 /// 可选的课时时长（分钟）。
 const _durationOptions = [30, 35, 40, 45, 50, 60, 90, 120];
 
+final _durationItems = List<DropdownMenuItem<int>>.unmodifiable(
+  _durationOptions.map((d) => DropdownMenuItem(value: d, child: Text('$d 分'))),
+);
+
 /// 节次时间编辑器（Bottom Sheet）。
 class SectionTimeEditor extends ConsumerStatefulWidget {
   const SectionTimeEditor({super.key});
@@ -81,73 +85,18 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
                       sectionTime?.durationMinutes ??
                       AppConstants.defaultSectionDuration;
                   final endTime = sectionTime?.endTime ?? '';
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 4,
-                    ),
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        SizedBox(
-                          width: MediaQuery.textScalerOf(context).scale(56),
-                          child: Text(
-                            '第 $section 节',
-                            style: theme.textTheme.bodyMedium,
-                          ),
-                        ),
-                        InkWell(
-                          key: ValueKey('section-start-$section'),
-                          onTap: () => _pickTime(context, section, startTime),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: theme.dividerColor),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              startTime.isNotEmpty ? startTime : '未设置',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        ),
-                        DropdownButton<int>(
-                          value:
-                              _durationOptions.contains(duration)
-                                  ? duration
-                                  : null,
-                          items:
-                              _durationOptions
-                                  .map(
-                                    (d) => DropdownMenuItem(
-                                      value: d,
-                                      child: Text('$d 分'),
-                                    ),
-                                  )
-                                  .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              AppHaptics.tick();
-                              ref
-                                  .read(sectionTimesProvider.notifier)
-                                  .setSectionDuration(section, v);
-                            }
-                          },
-                        ),
-                        Text(
-                          endTime.isNotEmpty ? '→ $endTime' : '',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.hintColor,
-                          ),
-                        ),
-                      ],
-                    ),
+                  return _SectionTimeRow(
+                    section: section,
+                    startTime: startTime,
+                    duration: duration,
+                    endTime: endTime,
+                    onPickTime: () => _pickTime(context, section, startTime),
+                    onDurationChanged: (v) {
+                      AppHaptics.tick();
+                      ref
+                          .read(sectionTimesProvider.notifier)
+                          .setSectionDuration(section, v);
+                    },
                   );
                 },
               ),
@@ -184,33 +133,32 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
         );
       },
     );
-    if (picked != null && mounted) {
-      final timeStr =
-          '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-      final notifier = ref.read(sectionTimesProvider.notifier);
-      try {
-        if (section == 1 && _shiftFollowing) {
-          await notifier.shiftFromFirstStart(timeStr);
-        } else {
-          await notifier.setSectionStart(section, timeStr);
-        }
-      } on SectionTimeShiftException catch (error) {
-        if (!context.mounted) return;
-        await showDialog<void>(
-          context: context,
-          builder:
-              (dialogContext) => AlertDialog(
-                title: const Text('无法同步顺延'),
-                content: Text(error.message),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: const Text('知道了'),
-                  ),
-                ],
-              ),
-        );
+    if (picked == null || !mounted) return;
+    final timeStr =
+        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+    final notifier = ref.read(sectionTimesProvider.notifier);
+    try {
+      if (section == 1 && _shiftFollowing) {
+        await notifier.shiftFromFirstStart(timeStr);
+      } else {
+        await notifier.setSectionStart(section, timeStr);
       }
+    } on SectionTimeShiftException catch (error) {
+      if (!context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder:
+            (dialogContext) => AlertDialog(
+              title: const Text('无法同步顺延'),
+              content: Text(error.message),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('知道了'),
+                ),
+              ],
+            ),
+      );
     }
   }
 
@@ -268,6 +216,70 @@ class _SectionTimeEditorState extends ConsumerState<SectionTimeEditor> {
           ),
         );
       },
+    );
+  }
+}
+
+class _SectionTimeRow extends StatelessWidget {
+  final int section;
+  final String startTime;
+  final int duration;
+  final String endTime;
+  final VoidCallback onPickTime;
+  final ValueChanged<int> onDurationChanged;
+
+  const _SectionTimeRow({
+    required this.section,
+    required this.startTime,
+    required this.duration,
+    required this.endTime,
+    required this.onPickTime,
+    required this.onDurationChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          SizedBox(
+            width: MediaQuery.textScalerOf(context).scale(56),
+            child: Text('第 $section 节', style: theme.textTheme.bodyMedium),
+          ),
+          InkWell(
+            key: ValueKey('section-start-$section'),
+            onTap: onPickTime,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                border: Border.all(color: theme.dividerColor),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                startTime.isNotEmpty ? startTime : '未设置',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          ),
+          DropdownButton<int>(
+            value: _durationOptions.contains(duration) ? duration : null,
+            items: _durationItems,
+            onChanged: (v) {
+              if (v != null) onDurationChanged(v);
+            },
+          ),
+          Text(
+            endTime.isNotEmpty ? '→ $endTime' : '',
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.hintColor),
+          ),
+        ],
+      ),
     );
   }
 }

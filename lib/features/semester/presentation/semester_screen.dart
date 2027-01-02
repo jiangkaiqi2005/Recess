@@ -100,14 +100,16 @@ class _SemesterCard extends StatelessWidget {
     required this.onTap,
   });
 
+  String _weekStatusLabel(DateTime now) {
+    final week = teachingWeekOf(semester, now);
+    if (week != null) return '第 $week 周';
+    return currentWeekOf(semester, now) < 1 ? '未开学' : '已结束';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final now = DateTime.now();
-    final week = teachingWeekOf(semester, now);
-    final weekLabel = week != null
-        ? '第 $week 周'
-        : (currentWeekOf(semester, now) < 1 ? '未开学' : '已结束');
+    final weekLabel = _weekStatusLabel(DateTime.now());
     final end = lastSemesterDay(semester);
     final range =
         '${DateFormat('yyyy-MM-dd').format(semester.startDate)} ~ ${DateFormat('yyyy-MM-dd').format(end)}';
@@ -222,6 +224,33 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
     super.dispose();
   }
 
+  int _defaultOverrideWeek(Semester semester) => clampWeek(
+        computeCurrentWeek(semester.startDate, DateTime.now()),
+        semester.totalWeeks,
+      );
+
+  Future<void> _pickStartDate(DateTime initialDate) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (picked != null && mounted) {
+      ref.read(semesterFormProvider.notifier).setStartDate(picked);
+    }
+  }
+
+  void _setOverrideEnabled(Semester semester, bool enabled) {
+    AppHaptics.press();
+    setState(() => _overrideOn = enabled);
+    // 默认使用计算出的当前周，而非最后一周。
+    final nextOverride = enabled
+        ? (semester.currentWeekOverride ?? _defaultOverrideWeek(semester))
+        : null;
+    ref.read(semesterFormProvider.notifier).setCurrentWeekOverride(nextOverride);
+  }
+
   @override
   Widget build(BuildContext context) {
     final semester = ref.watch(semesterFormProvider);
@@ -265,19 +294,7 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
             _Row(
               label: '开学日期',
               child: TextButton(
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: semester.startDate,
-                    firstDate: DateTime(2000),
-                    lastDate: DateTime(2100),
-                  );
-                  if (picked != null) {
-                    ref
-                        .read(semesterFormProvider.notifier)
-                        .setStartDate(picked);
-                  }
-                },
+                onPressed: () => _pickStartDate(semester.startDate),
                 child: Text(
                   DateFormat('yyyy-MM-dd').format(semester.startDate),
                 ),
@@ -301,35 +318,12 @@ class _SemesterEditSheetState extends ConsumerState<SemesterEditSheet> {
                 children: [
                   Switch(
                     value: _overrideOn,
-                    onChanged: (v) {
-                      AppHaptics.press();
-                      setState(() {
-                        _overrideOn = v;
-                        if (!v) {
-                          ref
-                              .read(semesterFormProvider.notifier)
-                              .setCurrentWeekOverride(null);
-                        } else {
-                          // 默认使用计算出的当前周，而非最后一周
-                          final computedWeek = computeCurrentWeek(
-                              semester.startDate, DateTime.now());
-                          final defaultWeek =
-                              clampWeek(computedWeek, semester.totalWeeks);
-                          ref
-                              .read(semesterFormProvider.notifier)
-                              .setCurrentWeekOverride(
-                                  semester.currentWeekOverride ?? defaultWeek);
-                        }
-                      });
-                    },
+                    onChanged: (v) => _setOverrideEnabled(semester, v),
                   ),
                   if (_overrideOn)
                     _Stepper(
                       value: semester.currentWeekOverride ??
-                          clampWeek(
-                              computeCurrentWeek(
-                                  semester.startDate, DateTime.now()),
-                              semester.totalWeeks),
+                          _defaultOverrideWeek(semester),
                       min: 1,
                       max: semester.totalWeeks,
                       onChanged: (v) => ref

@@ -17,20 +17,20 @@ import 'package:recess/core/widgets/glass_pill_menu.dart';
 import 'package:recess/core/widgets/liquid_glass_surface.dart';
 import 'package:recess/core/widgets/static_blur_backdrop.dart';
 import 'package:recess/core/widgets/tactile_press.dart';
+import 'package:recess/features/schedule/application/schedule_providers.dart';
 import 'package:recess/features/schedule/domain/schedule_helpers.dart';
 import 'package:recess/features/schedule/domain/today_zoom_math.dart';
 import 'package:recess/features/schedule/domain/week_ruler_math.dart';
+import 'package:recess/features/schedule/presentation/course_detail_sheet.dart';
+import 'package:recess/features/schedule/presentation/course_search_delegate.dart';
 import 'package:recess/features/schedule/presentation/schedule_anchor_registry.dart';
+import 'package:recess/features/schedule/presentation/schedule_bottom_bar.dart';
 import 'package:recess/features/schedule/presentation/schedule_zoom_controller.dart';
 import 'package:recess/features/schedule/presentation/week_ruler_overlay.dart';
+import 'package:recess/features/schedule/presentation/week_view.dart';
 import 'package:recess/features/semester/application/semester_mutations.dart';
+import 'package:recess/features/semester/application/semester_providers.dart';
 import 'package:recess/features/settings/application/section_times_provider.dart';
-import '../application/schedule_providers.dart';
-import '../../semester/application/semester_providers.dart';
-import 'course_detail_sheet.dart';
-import 'course_search_delegate.dart';
-import 'schedule_bottom_bar.dart';
-import 'week_view.dart';
 
 /// 课程表主页：连续滚页标题（菜单含添加/导入与跳周） + 右侧搜索设置胶囊 + 悬浮双段底栏（含原地伸展周标尺）
 /// + 可左右滑动的周视图（无缝整周放大到单日视图）。
@@ -180,7 +180,6 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     required int? currentWeek,
     required DateTime? semesterStart,
     required DateTime now,
-    required String weekSubtitle,
   }) {
     return _ScheduleTitleContent(
       pageController: _pageController,
@@ -190,7 +189,6 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
       currentWeek: currentWeek,
       semesterStart: semesterStart,
       now: now,
-      weekSubtitle: weekSubtitle,
     );
   }
 
@@ -212,8 +210,6 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
         currentWeek: semester == null ? null : teachingWeekOf(semester, now),
         semesterStart: semester?.startDate,
         now: now,
-        weekSubtitle:
-            '${now.month}月${now.day}日 周${AppConstants.weekdayLabels[now.weekday - 1]}',
       ),
     );
   }
@@ -276,6 +272,16 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     context.push('/settings');
   }
 
+  void _syncSelectedWeekFromView(int week, int totalWeeks) {
+    if (week == ref.read(selectedWeekProvider)) return;
+    _syncingFromPageView = true;
+    try {
+      ref.read(selectedWeekProvider.notifier).goTo(week, totalWeeks: totalWeeks);
+    } finally {
+      _syncingFromPageView = false;
+    }
+  }
+
   void _handleZoomSyncPage(double continuousPage, int focusedWeek) {
     if (!mounted) return;
     final totalWeeks = _lastTotalWeeks ?? 18;
@@ -298,16 +304,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
         }
       }
     }
-    if (focusedWeek != ref.read(selectedWeekProvider)) {
-      _syncingFromPageView = true;
-      try {
-        ref
-            .read(selectedWeekProvider.notifier)
-            .goTo(focusedWeek, totalWeeks: totalWeeks);
-      } finally {
-        _syncingFromPageView = false;
-      }
-    }
+    _syncSelectedWeekFromView(focusedWeek, totalWeeks);
   }
 
   void _handleRulerJumpToWeek(int week) {
@@ -315,16 +312,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     final totalWeeks = _lastTotalWeeks ?? 18;
     final safeWeek = clampWeek(week, totalWeeks);
     _jumpToPageSilently(safeWeek - 1);
-    if (ref.read(selectedWeekProvider) != safeWeek) {
-      _syncingFromPageView = true;
-      try {
-        ref
-            .read(selectedWeekProvider.notifier)
-            .goTo(safeWeek, totalWeeks: totalWeeks);
-      } finally {
-        _syncingFromPageView = false;
-      }
-    }
+    _syncSelectedWeekFromView(safeWeek, totalWeeks);
   }
 
   void _prepareOpenRuler() {
@@ -431,34 +419,219 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     }
   }
 
+  void _handleActiveSemesterChanged(
+    AsyncValue<Semester?>? prev,
+    AsyncValue<Semester?> next,
+  ) {
+    if (next.isLoading) return;
+    final nextSemester = next.valueOrNull;
+    final nextTotalWeeks = nextSemester?.totalWeeks ?? 18;
+    final nextId = nextSemester?.id;
+    final semesterChanged =
+        _lastSemesterId != null && _lastSemesterId != nextId;
+    final totalWeeksChanged =
+        _lastTotalWeeks != null && _lastTotalWeeks != nextTotalWeeks;
+    _lastSemesterId = nextId;
+    _lastTotalWeeks = nextTotalWeeks;
+    if ((semesterChanged || totalWeeksChanged || nextSemester == null) &&
+        _rulerController.isVisible) {
+      _rulerController.resetImmediately();
+    }
+    _zoomController.syncSemester(
+      semesterId: nextId,
+      totalWeeks: nextTotalWeeks,
+    );
+    if (totalWeeksChanged && _controller != null) {
+      _schedulePageSync(ref.read(selectedWeekProvider), force: true);
+    }
+  }
+
+  void _pushFromTitleMenuPill(
+    BuildContext pillContext, {
+    required _TitleMenuAction action,
+    required Rect? pillRect,
+    required String path,
+  }) {
+    // 有胶囊起点时按胶囊锚点生长；无起点则直接 push。
+    if (pillRect != null && !pillRect.isEmpty) {
+      final item = _titleAddMenuItems.firstWhere((e) => e.value == action);
+      PageMorphCoordinator.stage(
+        path: path,
+        spec: PageMorphSpec(
+          origin: buildGlassPillMorphAnchor(
+            pillRect: pillRect,
+            item: item,
+            brightness: Theme.of(pillContext).brightness,
+            context: pillContext,
+          ),
+          resolveReturnTarget: _resolveTitleMenuAnchor,
+        ),
+      );
+    }
+    pillContext.push(path);
+  }
+
+  void _handleTitleMenuAction(
+    BuildContext pillContext,
+    _TitleMenuAction action, {
+    required int selectedWeek,
+    required int totalWeeks,
+    required int? currentWeek,
+    required Semester? semester,
+    required DateTime now,
+  }) {
+    final pillRect = _lastTitleSelectedPillRect;
+    _lastTitleSelectedPillRect = null;
+    switch (action) {
+      case _TitleMenuAction.manualAdd:
+        _pushFromTitleMenuPill(
+          pillContext,
+          action: action,
+          pillRect: pillRect,
+          path: '/course/edit',
+        );
+      case _TitleMenuAction.webviewImport:
+        // 含 WebView 不参与页面生长，保持平台默认转场。
+        _openWebViewImport();
+      case _TitleMenuAction.fileImport:
+        _pushFromTitleMenuPill(
+          pillContext,
+          action: action,
+          pillRect: pillRect,
+          path: '/import',
+        );
+      case _TitleMenuAction.jump:
+        _openWeekRulerPinned(
+          selectedWeek: selectedWeek,
+          totalWeeks: totalWeeks,
+          currentWeek: currentWeek,
+          semesterStart: semester?.startDate,
+          now: now,
+        );
+      case _TitleMenuAction.setCurrent:
+        _setCurrentWeek(selectedWeek);
+      case _TitleMenuAction.semesterManage:
+        pillContext.push('/semester');
+    }
+  }
+
+  Widget _buildTitleMenu({
+    required Semester? semester,
+    required int totalWeeks,
+    required int? currentWeek,
+    required DateTime now,
+  }) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final selectedWeek = ref.watch(selectedWeekProvider);
+        final isViewingCurrentWeek =
+            currentWeek != null && currentWeek == selectedWeek;
+
+        Widget buildTitleContent() => _buildTitleMenuContent(
+              selectedWeek: selectedWeek,
+              totalWeeks: totalWeeks,
+              currentWeek: currentWeek,
+              semesterStart: semester?.startDate,
+              now: now,
+            );
+
+        return KeyedSubtree(
+          key: _titleMenuAnchorKey,
+          child: GlassPillMenuTrigger<_TitleMenuAction>(
+            key: const Key('schedule-week-menu'),
+            tooltip: '周操作',
+            preferredHorizontalAlignment: Alignment.topLeft,
+            preferUpward: false,
+            onSelectedRect: (rect) => _lastTitleSelectedPillRect = rect,
+            onSelected: (action) => _handleTitleMenuAction(
+              context,
+              action,
+              selectedWeek: selectedWeek,
+              totalWeeks: totalWeeks,
+              currentWeek: currentWeek,
+              semester: semester,
+              now: now,
+            ),
+            itemBuilder: (context) => [
+              ..._titleAddMenuItems,
+              const GlassPillMenuItem(
+                value: _TitleMenuAction.jump,
+                icon: Icons.calendar_view_month_outlined,
+                label: '跳到第几周',
+              ),
+              if (!isViewingCurrentWeek)
+                GlassPillMenuItem(
+                  value: _TitleMenuAction.setCurrent,
+                  icon: Icons.edit_calendar_outlined,
+                  label: '把第 $selectedWeek 周设为当前周',
+                  highlighted: true,
+                ),
+              const GlassPillMenuItem(
+                value: _TitleMenuAction.semesterManage,
+                icon: Icons.calendar_month_outlined,
+                label: '学期管理',
+              ),
+            ],
+            floatingAnchorBuilder: (context, progress) => Semantics(
+              button: true,
+              label: '关闭周菜单',
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: buildTitleContent(),
+              ),
+            ),
+            builder: (context, isOpen) => buildTitleContent(),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildWeekRulerOverlay({
+    required Semester? semester,
+    required int totalWeeks,
+    required int? currentWeek,
+    required DateTime now,
+  }) {
+    // 周标尺路由级浮层：仅在标尺展开或收起期间挂载，底栏原地伸展且不触动网格占位。
+    return ValueListenableBuilder<bool>(
+      valueListenable: _rulerController.visibleNotifier,
+      builder: (context, visible, _) {
+        if (!visible) return const SizedBox.shrink();
+        return Consumer(
+          builder: (context, ref, _) {
+            final courses =
+                ref.watch(scheduleCoursesProvider).valueOrNull ??
+                    const <Course>[];
+            final fullWeeks =
+                ref.watch(scheduleFullWeekCoursesProvider).valueOrNull ??
+                    const <FullWeekCourse>[];
+            return WeekRulerOverlay(
+              controller: _rulerController,
+              totalWeeks: totalWeeks,
+              currentWeek: currentWeek,
+              semesterStart: semester?.startDate,
+              weekCourseCounts: computeWeekCourseCounts(
+                courses: courses,
+                fullWeekCourses: fullWeeks,
+                totalWeeks: totalWeeks,
+              ),
+              now: now,
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // 学期切换 / 总周数缩短 / 学期置空等副作用严格在 ref.listen（build 之外）执行，
     // 且必须在 loading 提前返回之前注册，避免首次加载完成后漏掉状态同步与总周数更新。
-    ref.listen<AsyncValue<Semester?>>(activeSemesterProvider, (prev, next) {
-      if (next.isLoading) return;
-      final nextSemester = next.valueOrNull;
-      final nextTotalWeeks = nextSemester?.totalWeeks ?? 18;
-      final nextId = nextSemester?.id;
-      final semesterChanged =
-          _lastSemesterId != null && _lastSemesterId != nextId;
-      final totalWeeksChanged =
-          _lastTotalWeeks != null && _lastTotalWeeks != nextTotalWeeks;
-      _lastSemesterId = nextId;
-      _lastTotalWeeks = nextTotalWeeks;
-      if (semesterChanged || totalWeeksChanged || nextSemester == null) {
-        if (_rulerController.isVisible) {
-          _rulerController.resetImmediately();
-        }
-      }
-      _zoomController.syncSemester(
-        semesterId: nextId,
-        totalWeeks: nextTotalWeeks,
-      );
-      if (totalWeeksChanged && _controller != null) {
-        _schedulePageSync(ref.read(selectedWeekProvider), force: true);
-      }
-    });
+    ref.listen<AsyncValue<Semester?>>(
+      activeSemesterProvider,
+      _handleActiveSemesterChanged,
+    );
 
     final active = ref.watch(activeSemesterProvider);
     // 首次定位后再创建分页器，避免短暂显示第 1 周再重建目标周。
@@ -470,8 +643,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
     final now = (widget.now ?? DateTime.now)();
     // 开学前或学期已结束时没有可翻到的「本周」。
     final currentWeek = semester == null ? null : teachingWeekOf(semester, now);
-    final theme = Theme.of(context);
-    final scaffoldBg = theme.scaffoldBackgroundColor;
+    final scaffoldBg = Theme.of(context).scaffoldBackgroundColor;
     // 顶栏高度随系统字号缩放，避免两行标题在大字号下被挤压。
     final textScale =
         (MediaQuery.textScalerOf(context).scale(12) / 12).clamp(1.0, 1.6);
@@ -489,9 +661,6 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
       _schedulePageSync(ref.read(selectedWeekProvider));
     }
 
-    final weekSubtitleText =
-        '${now.month}月${now.day}日 周${AppConstants.weekdayLabels[now.weekday - 1]}';
-
     return ScheduleAnchorScope(
       registry: _anchorRegistry,
       child: GlassPillMenuHost(
@@ -507,127 +676,11 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                   toolbarHeight: 56 * textScale,
                   titleSpacing: 16,
                   centerTitle: false,
-                  title: Consumer(
-                    builder: (context, ref, _) {
-                      final selectedWeek = ref.watch(selectedWeekProvider);
-                      final isViewingCurrentWeek =
-                          currentWeek != null && currentWeek == selectedWeek;
-
-                      Widget buildTitleContent() => _buildTitleMenuContent(
-                            selectedWeek: selectedWeek,
-                            totalWeeks: totalWeeks,
-                            currentWeek: currentWeek,
-                            semesterStart: semester?.startDate,
-                            now: now,
-                            weekSubtitle: weekSubtitleText,
-                          );
-
-                      return KeyedSubtree(
-                        key: _titleMenuAnchorKey,
-                        child: GlassPillMenuTrigger<_TitleMenuAction>(
-                          key: const Key('schedule-week-menu'),
-                          tooltip: '周操作',
-                          preferredHorizontalAlignment: Alignment.topLeft,
-                          preferUpward: false,
-                          onSelectedRect: (rect) =>
-                              _lastTitleSelectedPillRect = rect,
-                          onSelected: (action) {
-                            final pillRect = _lastTitleSelectedPillRect;
-                            _lastTitleSelectedPillRect = null;
-                            switch (action) {
-                              case _TitleMenuAction.manualAdd:
-                                // 有胶囊起点时按胶囊锚点生长；无起点则直接 push。
-                                if (pillRect != null && !pillRect.isEmpty) {
-                                  final item = _titleAddMenuItems.firstWhere(
-                                    (e) => e.value == action,
-                                  );
-                                  PageMorphCoordinator.stage(
-                                    path: '/course/edit',
-                                    spec: PageMorphSpec(
-                                      origin: buildGlassPillMorphAnchor(
-                                        pillRect: pillRect,
-                                        item: item,
-                                        brightness:
-                                            Theme.of(context).brightness,
-                                        context: context,
-                                      ),
-                                      resolveReturnTarget:
-                                          _resolveTitleMenuAnchor,
-                                    ),
-                                  );
-                                }
-                                context.push('/course/edit');
-                              case _TitleMenuAction.webviewImport:
-                                // 含 WebView 不参与页面生长，保持平台默认转场。
-                                _openWebViewImport();
-                              case _TitleMenuAction.fileImport:
-                                if (pillRect != null && !pillRect.isEmpty) {
-                                  final item = _titleAddMenuItems.firstWhere(
-                                    (e) => e.value == action,
-                                  );
-                                  PageMorphCoordinator.stage(
-                                    path: '/import',
-                                    spec: PageMorphSpec(
-                                      origin: buildGlassPillMorphAnchor(
-                                        pillRect: pillRect,
-                                        item: item,
-                                        brightness:
-                                            Theme.of(context).brightness,
-                                        context: context,
-                                      ),
-                                      resolveReturnTarget:
-                                          _resolveTitleMenuAnchor,
-                                    ),
-                                  );
-                                }
-                                _openImport();
-                              case _TitleMenuAction.jump:
-                                _openWeekRulerPinned(
-                                  selectedWeek: selectedWeek,
-                                  totalWeeks: totalWeeks,
-                                  currentWeek: currentWeek,
-                                  semesterStart: semester?.startDate,
-                                  now: now,
-                                );
-                              case _TitleMenuAction.setCurrent:
-                                _setCurrentWeek(selectedWeek);
-                              case _TitleMenuAction.semesterManage:
-                                context.push('/semester');
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            ..._titleAddMenuItems,
-                            const GlassPillMenuItem(
-                              value: _TitleMenuAction.jump,
-                              icon: Icons.calendar_view_month_outlined,
-                              label: '跳到第几周',
-                            ),
-                            if (!isViewingCurrentWeek)
-                              GlassPillMenuItem(
-                                value: _TitleMenuAction.setCurrent,
-                                icon: Icons.edit_calendar_outlined,
-                                label: '把第 $selectedWeek 周设为当前周',
-                                highlighted: true,
-                              ),
-                            const GlassPillMenuItem(
-                              value: _TitleMenuAction.semesterManage,
-                              icon: Icons.calendar_month_outlined,
-                              label: '学期管理',
-                            ),
-                          ],
-                          floatingAnchorBuilder: (context, progress) =>
-                              Semantics(
-                            button: true,
-                            label: '关闭周菜单',
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: buildTitleContent(),
-                            ),
-                          ),
-                          builder: (context, isOpen) => buildTitleContent(),
-                        ),
-                      );
-                    },
+                  title: _buildTitleMenu(
+                    semester: semester,
+                    totalWeeks: totalWeeks,
+                    currentWeek: currentWeek,
+                    now: now,
                   ),
                   actions: [
                     Padding(
@@ -636,8 +689,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                         child: Builder(
                           builder: (innerContext) => _TopActionsCapsule(
                             settingsKey: _settingsButtonKey,
-                            onSearch: () =>
-                                _openCourseSearch(innerContext, ref),
+                            onSearch: () => _openCourseSearch(innerContext),
                             onSettings: _openSettings,
                           ),
                         ),
@@ -691,22 +743,14 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                   onScrollNotification: _handlePageScrollNotification,
                   onPageChanged: (index) {
                     final week = index + 1;
-                    if (week != ref.read(selectedWeekProvider)) {
-                      if (_userDraggingPageView &&
-                          !_inProgrammaticJump &&
-                          _programmaticActivity == null &&
-                          !_zoomController.isZoomed) {
-                        AppHaptics.tick();
-                      }
-                      _syncingFromPageView = true;
-                      try {
-                        ref
-                            .read(selectedWeekProvider.notifier)
-                            .goTo(week, totalWeeks: totalWeeks);
-                      } finally {
-                        _syncingFromPageView = false;
-                      }
+                    if (week == ref.read(selectedWeekProvider)) return;
+                    if (_userDraggingPageView &&
+                        !_inProgrammaticJump &&
+                        _programmaticActivity == null &&
+                        !_zoomController.isZoomed) {
+                      AppHaptics.tick();
                     }
+                    _syncSelectedWeekFromView(week, totalWeeks);
                   },
                   onImport: _openImport,
                   onWebViewImport: _openWebViewImport,
@@ -719,35 +763,11 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
                 ),
               ),
             ),
-            // 周标尺路由级浮层：仅在标尺展开或收起期间挂载，底栏原地伸展且不触动网格占位。
-            ValueListenableBuilder<bool>(
-              valueListenable: _rulerController.visibleNotifier,
-              builder: (context, visible, _) {
-                if (!visible) return const SizedBox.shrink();
-                return Consumer(
-                  builder: (context, ref, _) {
-                    final courses =
-                        ref.watch(scheduleCoursesProvider).valueOrNull ??
-                            const <Course>[];
-                    final fullWeeks =
-                        ref.watch(scheduleFullWeekCoursesProvider).valueOrNull ??
-                            const <FullWeekCourse>[];
-                    final counts = computeWeekCourseCounts(
-                      courses: courses,
-                      fullWeekCourses: fullWeeks,
-                      totalWeeks: totalWeeks,
-                    );
-                    return WeekRulerOverlay(
-                      controller: _rulerController,
-                      totalWeeks: totalWeeks,
-                      currentWeek: currentWeek,
-                      semesterStart: semester?.startDate,
-                      weekCourseCounts: counts,
-                      now: now,
-                    );
-                  },
-                );
-              },
+            _buildWeekRulerOverlay(
+              semester: semester,
+              totalWeeks: totalWeeks,
+              currentWeek: currentWeek,
+              now: now,
             ),
           ],
         ),
@@ -898,10 +918,7 @@ class _ScheduleScreenState extends ConsumerState<ScheduleScreen>
   /// 弹出课程搜索，选中后展示详情并支持跳到该周。
   /// [innerContext] 位于 `StaticBlurBackdropHost` 与 `ScheduleAnchorScope` 内层，
   /// 确保搜索结果详情能拿到静态模糊背景，点击编辑后返回能缩回对应网格卡片。
-  Future<void> _openCourseSearch(
-    BuildContext innerContext,
-    WidgetRef ref,
-  ) async {
+  Future<void> _openCourseSearch(BuildContext innerContext) async {
     final totalWeeks =
         ref.read(activeSemesterProvider).valueOrNull?.totalWeeks ?? 18;
     final course = await showSearch<Course?>(
@@ -1084,7 +1101,6 @@ class _ScheduleTitleContent extends StatelessWidget {
   final int? currentWeek;
   final DateTime? semesterStart;
   final DateTime now;
-  final String weekSubtitle;
 
   const _ScheduleTitleContent({
     required this.pageController,
@@ -1094,8 +1110,102 @@ class _ScheduleTitleContent extends StatelessWidget {
     required this.currentWeek,
     required this.semesterStart,
     required this.now,
-    required this.weekSubtitle,
   });
+
+  String _formatDaySubtitle({
+    required bool isViewingToday,
+    required int focusedWeek,
+    required int focusedWeekday,
+  }) {
+    if (isViewingToday) {
+      return '${now.month}月${now.day}日 · 第 $focusedWeek 周';
+    }
+    if (semesterStart != null) {
+      final date = dateForWeekday(semesterStart!, focusedWeek, focusedWeekday);
+      return '${date.month}月${date.day}日 · 第 $focusedWeek 周';
+    }
+    return '第 $focusedWeek 周';
+  }
+
+  Widget _buildTitleWidget({
+    required double zoom,
+    required bool reduceMotion,
+    required ScheduleTitleZoomVisuals visuals,
+    required String dayTitle,
+    required TextStyle? titleStyle,
+  }) {
+    if (zoom <= 0.001) {
+      return _PageDrivenWeekTitle(
+        pageController: pageController,
+        fallbackWeek: fallbackWeek,
+        totalWeeks: totalWeeks,
+        style: titleStyle,
+      );
+    }
+    if (zoom >= 0.999 || reduceMotion) {
+      return Text(
+        visuals.showDaySubtitle ? dayTitle : '第 $fallbackWeek 周',
+        key: Key(
+          visuals.showDaySubtitle
+              ? 'schedule-day-title-text'
+              : 'schedule-week-title-text',
+        ),
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: titleStyle,
+      );
+    }
+    return ClipRect(
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          // 保持与单行标题等高的隐形占位，避免 zoom ≈ 0.5 交叉瞬间 Stack 高度塌缩导致标题跳动。
+          IgnorePointer(
+            child: ExcludeSemantics(
+              child: Opacity(
+                opacity: 0.0,
+                child: Text(
+                  '今天',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: titleStyle,
+                ),
+              ),
+            ),
+          ),
+          if (visuals.weekOpacity > 0.005)
+            Transform.translate(
+              offset: Offset(0, visuals.weekOffsetY),
+              child: Opacity(
+                opacity: visuals.weekOpacity,
+                child: _PageDrivenWeekTitle(
+                  pageController: pageController,
+                  fallbackWeek: fallbackWeek,
+                  totalWeeks: totalWeeks,
+                  style: titleStyle,
+                ),
+              ),
+            ),
+          if (visuals.dayOpacity > 0.005)
+            Transform.translate(
+              offset: Offset(0, visuals.dayOffsetY),
+              child: Opacity(
+                opacity: visuals.dayOpacity,
+                child: Text(
+                  dayTitle,
+                  key: const Key('schedule-day-title-text'),
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: titleStyle,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1113,6 +1223,8 @@ class _ScheduleTitleContent extends StatelessWidget {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final reduceMotion = AppMotion.reduceMotion(context);
+    final weekSubtitle =
+        '${now.month}月${now.day}日 周${AppConstants.weekdayLabels[now.weekday - 1]}';
 
     return AnimatedBuilder(
       animation: zoomController.repaintListenable,
@@ -1127,99 +1239,23 @@ class _ScheduleTitleContent extends StatelessWidget {
         final dayTitle = isViewingToday
             ? '今天'
             : '周${AppConstants.weekdayLabels[focusedWeekday - 1]}';
-
-        String daySubtitle;
-        if (isViewingToday) {
-          daySubtitle = '${now.month}月${now.day}日 · 第 $focusedWeek 周';
-        } else if (semesterStart != null) {
-          final date = dateForWeekday(
-            semesterStart!,
-            focusedWeek,
-            focusedWeekday,
-          );
-          daySubtitle = '${date.month}月${date.day}日 · 第 $focusedWeek 周';
-        } else {
-          daySubtitle = '第 $focusedWeek 周';
-        }
-
-        final Widget titleWidget;
-        if (z <= 0.001) {
-          titleWidget = _PageDrivenWeekTitle(
-            pageController: pageController,
-            fallbackWeek: fallbackWeek,
-            totalWeeks: totalWeeks,
-            style: titleStyle,
-          );
-        } else if (z >= 0.999 || reduceMotion) {
-          titleWidget = Text(
-            visuals.showDaySubtitle ? dayTitle : '第 $fallbackWeek 周',
-            key: Key(
-              visuals.showDaySubtitle
-                  ? 'schedule-day-title-text'
-                  : 'schedule-week-title-text',
-            ),
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: titleStyle,
-          );
-        } else {
-          titleWidget = ClipRect(
-            child: Stack(
-              alignment: Alignment.centerLeft,
-              children: [
-                // 保持与单行标题等高的隐形占位，避免 zoom ≈ 0.5 交叉瞬间 Stack 高度塌缩导致标题跳动。
-                IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: Opacity(
-                      opacity: 0.0,
-                      child: Text(
-                        '今天',
-                        maxLines: 1,
-                        softWrap: false,
-                        style: titleStyle,
-                      ),
-                    ),
-                  ),
-                ),
-                if (visuals.weekOpacity > 0.005)
-                  Transform.translate(
-                    offset: Offset(0, visuals.weekOffsetY),
-                    child: Opacity(
-                      opacity: visuals.weekOpacity,
-                      child: _PageDrivenWeekTitle(
-                        pageController: pageController,
-                        fallbackWeek: fallbackWeek,
-                        totalWeeks: totalWeeks,
-                        style: titleStyle,
-                      ),
-                    ),
-                  ),
-                if (visuals.dayOpacity > 0.005)
-                  Transform.translate(
-                    offset: Offset(0, visuals.dayOffsetY),
-                    child: Opacity(
-                      opacity: visuals.dayOpacity,
-                      child: Text(
-                        dayTitle,
-                        key: const Key('schedule-day-title-text'),
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: titleStyle,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          );
-        }
+        final daySubtitle = _formatDaySubtitle(
+          isViewingToday: isViewingToday,
+          focusedWeek: focusedWeek,
+          focusedWeekday: focusedWeekday,
+        );
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            titleWidget,
+            _buildTitleWidget(
+              zoom: z,
+              reduceMotion: reduceMotion,
+              visuals: visuals,
+              dayTitle: dayTitle,
+              titleStyle: titleStyle,
+            ),
             const SizedBox(height: 1),
             Text(
               visuals.showDaySubtitle ? daySubtitle : weekSubtitle,
@@ -1524,26 +1560,20 @@ class _SingleOvershootPageSimulation extends Simulation {
         _peakTime = peakTime,
         super(tolerance: overshootPhase.tolerance);
 
-  static _SingleOvershootPageSimulation? tryWrap({
-    required ScrollSpringSimulation base,
-    required double start,
-  }) {
-    final target = base.x(10.0);
-    final travel = target - start;
-    if (travel.abs() <= base.tolerance.distance) return null;
-    final dir = travel.sign;
-
+  static double? _findFirstOvershootPeakTime(
+    ScrollSpringSimulation base,
+    double target,
+    double dir,
+  ) {
     // 扫描找到首次越过 target 后速度归零的过冲峰值区间，再二分定位精确 t_peak。
     const step = 0.005;
     double? prevT;
     var crossedTarget = false;
     for (var t = step; t <= 1.2; t += step) {
-      final pos = base.x(t);
-      final vel = base.dx(t);
-      if ((pos - target) * dir > 0.0) {
+      if ((base.x(t) - target) * dir > 0.0) {
         crossedTarget = true;
       }
-      if (crossedTarget && vel * dir <= 0.0) {
+      if (crossedTarget && base.dx(t) * dir <= 0.0) {
         var lo = prevT ?? 0.0;
         var hi = t;
         for (var i = 0; i < 20; i++) {
@@ -1554,27 +1584,40 @@ class _SingleOvershootPageSimulation extends Simulation {
             hi = mid;
           }
         }
-        final peakTime = (lo + hi) * 0.5;
-        final peakPos = base.x(peakTime);
-        if ((peakPos - target) * dir <= base.tolerance.distance) {
-          return null;
-        }
-        final settle = ScrollSpringSimulation(
-          AppMotion.exit,
-          peakPos,
-          target,
-          0.0,
-          tolerance: base.tolerance,
-        );
-        return _SingleOvershootPageSimulation._(
-          overshootPhase: base,
-          settlePhase: settle,
-          peakTime: peakTime,
-        );
+        return (lo + hi) * 0.5;
       }
       prevT = t;
     }
     return null;
+  }
+
+  static _SingleOvershootPageSimulation? tryWrap({
+    required ScrollSpringSimulation base,
+    required double start,
+  }) {
+    final target = base.x(10.0);
+    final travel = target - start;
+    if (travel.abs() <= base.tolerance.distance) return null;
+    final dir = travel.sign;
+
+    final peakTime = _findFirstOvershootPeakTime(base, target, dir);
+    if (peakTime == null) return null;
+    final peakPos = base.x(peakTime);
+    if ((peakPos - target) * dir <= base.tolerance.distance) {
+      return null;
+    }
+    final settle = ScrollSpringSimulation(
+      AppMotion.exit,
+      peakPos,
+      target,
+      0.0,
+      tolerance: base.tolerance,
+    );
+    return _SingleOvershootPageSimulation._(
+      overshootPhase: base,
+      settlePhase: settle,
+      peakTime: peakTime,
+    );
   }
 
   @override

@@ -15,35 +15,31 @@ class SemesterRepository {
     return rows.map((r) => r.toDomain()).toList();
   }
 
+  Future<db.Semester?> _findActiveSemester() => (_db.select(_db.semesters)
+        ..where((s) => s.isActive.equals(true))
+        ..limit(1))
+      .getSingleOrNull();
+
   /// 返回当前激活学期；若无任何学期，先播种默认学期再返回。
   /// 若已有学期但都未激活，将第一个设为激活并返回。
   Future<Semester?> getActiveSemester() async {
     // 快路径：绝大多数读取已有激活学期，走单条只读查询，免去事务与重复播种检查。
-    final active = await (_db.select(_db.semesters)
-          ..where((s) => s.isActive.equals(true))
-          ..limit(1))
-        .getSingleOrNull();
+    final active = await _findActiveSemester();
     if (active != null) return active.toDomain();
 
     return _db.transaction(() async {
       await _db.seedDefaultSemester();
 
-      final rows = await (_db.select(_db.semesters)
-            ..where((s) => s.isActive.equals(true))
-            ..limit(1))
-          .get();
-      if (rows.isNotEmpty) return rows.first.toDomain();
+      final seededActive = await _findActiveSemester();
+      if (seededActive != null) return seededActive.toDomain();
 
       // 有学期但都未激活：将第一个设为激活。
-      final anySemester = await (_db.select(_db.semesters)..limit(1)).get();
-      if (anySemester.isNotEmpty) {
-        await (_db.update(_db.semesters)
-              ..where((s) => s.id.equals(anySemester.first.id)))
-            .write(const db.SemestersCompanion(isActive: Value(true)));
-        return anySemester.first.toDomain();
-      }
-
-      return null;
+      final fallback =
+          await (_db.select(_db.semesters)..limit(1)).getSingleOrNull();
+      if (fallback == null) return null;
+      await (_db.update(_db.semesters)..where((s) => s.id.equals(fallback.id)))
+          .write(const db.SemestersCompanion(isActive: Value(true)));
+      return fallback.toDomain();
     });
   }
 

@@ -125,19 +125,7 @@ class CquAdapter extends SchoolAdapter {
 
   // 去重：同一课程文本常同时命中卡片及其多层父容器，只保留最内层元素。
   // 外层容器可能横跨相邻网格列，使用它的中心坐标会把课程匹配到错误星期。
-  var filtered = [];
-  for (var i = 0; i < candidates.length; i++) {
-    var hasMatchingChild = false;
-    for (var j = 0; j < candidates.length; j++) {
-      if (i !== j && candidates[i].contains(candidates[j])) {
-        hasMatchingChild = true;
-        break;
-      }
-    }
-    if (!hasMatchingChild) {
-      filtered.push(candidates[i]);
-    }
-  }
+  var filtered = keepDeepest(candidates);
 
   // 课表底部的「整周」行放课程设计等整周课：卡片只有周次、没有节次。
   var hasFullWeekRow = false;
@@ -377,16 +365,20 @@ class CquAdapter extends SchoolAdapter {
 
     // 文本通常同时命中可点击容器和内部 span；只点击最内层节点，事件会冒泡到
     // Vue/React 绑定处理器，避免同一入口被连续点击两次后又折叠回去。
+    return keepDeepest(matches);
+  }
+
+  function keepDeepest(elements) {
     var deepest = [];
-    for (var i = 0; i < matches.length; i++) {
-      var containsMatch = false;
-      for (var j = 0; j < matches.length; j++) {
-        if (i !== j && matches[i].contains(matches[j])) {
-          containsMatch = true;
+    for (var i = 0; i < elements.length; i++) {
+      var containsOther = false;
+      for (var j = 0; j < elements.length; j++) {
+        if (i !== j && elements[i].contains(elements[j])) {
+          containsOther = true;
           break;
         }
       }
-      if (!containsMatch) deepest.push(matches[i]);
+      if (!containsOther) deepest.push(elements[i]);
     }
     return deepest;
   }

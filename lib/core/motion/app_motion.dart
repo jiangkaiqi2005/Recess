@@ -140,7 +140,6 @@ class AppMotion {
 /// 连续步进，改变目标时无缝继承当前位置与实时速度；收敛后立即停掉 `Ticker`，
 /// 保证静止时零活动 `Ticker`。
 class SpringTracker extends ChangeNotifier {
-  final TickerProvider _vsync;
   SpringDescription spring;
   Tolerance tolerance;
   late final Ticker _ticker;
@@ -157,10 +156,9 @@ class SpringTracker extends ChangeNotifier {
     required this.spring,
     double initialValue = 0.0,
     this.tolerance = AppMotion.normalizedTolerance,
-  })  : _vsync = vsync,
-        _value = initialValue,
+  })  : _value = initialValue,
         _target = initialValue {
-    _ticker = _vsync.createTicker(_handleTick);
+    _ticker = vsync.createTicker(_handleTick);
   }
 
   double get value => _value;

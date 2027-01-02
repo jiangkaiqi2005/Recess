@@ -495,13 +495,6 @@ class MorphPageRoute<T> extends PageRoute<T> {
     final predictive = _pendingPredictiveCommit;
     _pendingPredictiveCommit = null;
 
-    final ctx = navigator?.context;
-    final screenSize =
-        ctx != null ? MediaQuery.sizeOf(ctx) : const Size(360, 800);
-    final pageBg = ctx != null
-        ? Theme.of(ctx).scaffoldBackgroundColor
-        : Colors.white;
-
     final double startProgress;
     final Rect startRect;
     final double startRadius;
@@ -515,10 +508,14 @@ class MorphPageRoute<T> extends PageRoute<T> {
       startColor = predictive.color;
       initialVelocity = 0.0;
     } else {
+      final ctx = navigator?.context;
       startProgress = ctrl.value;
-      startRect = _liveFrame.rect ?? (Offset.zero & screenSize);
+      startRect = _liveFrame.rect ??
+          (Offset.zero &
+              (ctx != null ? MediaQuery.sizeOf(ctx) : const Size(360, 800)));
       startRadius = _liveFrame.radius;
-      startColor = _liveFrame.color ?? pageBg;
+      startColor = _liveFrame.color ??
+          (ctx != null ? Theme.of(ctx).scaffoldBackgroundColor : Colors.white);
       initialVelocity = ctrl.velocity;
     }
 
@@ -550,10 +547,10 @@ class MorphPageRoute<T> extends PageRoute<T> {
 
   /// 预测式返回取消并弹回全屏后恢复不透明优化。
   void _restoreOpaqueIfSettled() {
-    if (isCurrent && (animation?.isCompleted ?? false)) {
-      if (overlayEntries.isNotEmpty) {
-        overlayEntries.first.opaque = opaque;
-      }
+    if (isCurrent &&
+        (animation?.isCompleted ?? false) &&
+        overlayEntries.isNotEmpty) {
+      overlayEntries.first.opaque = opaque;
     }
   }
 
@@ -685,18 +682,22 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
     widget.route.navigator?.didStopUserGesture();
   }
 
+  void _clearBackGestureState() {
+    _cancelGeneration++;
+    _backCancelController.stop();
+    _inBackGesture = false;
+    _cancelingBack = false;
+    _backProgress = 0.0;
+    _backStartTouchY = null;
+    _backCurrentTouchY = null;
+    _ensureUserGestureStopped();
+  }
+
   void _onAnimationStatusChanged(AnimationStatus status) {
     if (status == AnimationStatus.reverse &&
         (_inBackGesture || _cancelingBack)) {
       // 回弹或手势期间被程序 pop 打断：立即终止预测式回弹，避免劫持正常退场。
-      _cancelGeneration++;
-      _backCancelController.stop();
-      _inBackGesture = false;
-      _cancelingBack = false;
-      _backProgress = 0.0;
-      _backStartTouchY = null;
-      _backCurrentTouchY = null;
-      _ensureUserGestureStopped();
+      _clearBackGestureState();
     }
     _syncSnapshotState();
   }
@@ -710,24 +711,15 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
 
   void _syncSnapshotState() {
     if (!mounted) return;
-    final reduceMotion = AppMotion.reduceMotion(context);
-    if (reduceMotion) {
+    if (AppMotion.reduceMotion(context)) {
       _snapshotController.allowSnapshotting = false;
       return;
     }
     final status = widget.animation.status;
-    final bool shouldSnapshot;
-    if (_inBackGesture || _cancelingBack) {
-      shouldSnapshot = true;
-    } else if (status == AnimationStatus.reverse) {
-      shouldSnapshot = true;
-    } else if (status == AnimationStatus.forward &&
-        widget.animation.value >= 0.12) {
-      shouldSnapshot = true;
-    } else {
-      shouldSnapshot = false;
-    }
-    _snapshotController.allowSnapshotting = shouldSnapshot;
+    _snapshotController.allowSnapshotting = _inBackGesture ||
+        _cancelingBack ||
+        status == AnimationStatus.reverse ||
+        (status == AnimationStatus.forward && widget.animation.value >= 0.12);
   }
 
   // ---- Android 14+ 预测式返回回调（严格尊重 PopScope / popDisposition）----
@@ -776,16 +768,10 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
       _abortBackGesture();
       return;
     }
-    _cancelGeneration++;
     final screenSize = MediaQuery.sizeOf(context);
     final theme = Theme.of(context);
     final frame = _currentPredictiveFrame(screenSize, theme);
-    _inBackGesture = false;
-    _cancelingBack = false;
-    _backProgress = 0.0;
-    _backStartTouchY = null;
-    _backCurrentTouchY = null;
-    _ensureUserGestureStopped();
+    _clearBackGestureState();
     _snapshotController.allowSnapshotting = true;
     widget.route._commitPredictiveBack(
       fromRect: frame.rect,
@@ -813,26 +799,12 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
       tolerance: AppMotion.normalizedTolerance,
     ).whenCompleteOrCancel(() {
       if (!mounted || gen != _cancelGeneration) return;
-      _cancelingBack = false;
-      _backProgress = 0.0;
-      _backStartTouchY = null;
-      _backCurrentTouchY = null;
-      _ensureUserGestureStopped();
-      widget.route._restoreOpaqueIfSettled();
-      _syncSnapshotState();
-      setState(() {});
+      _abortBackGesture();
     });
   }
 
   void _abortBackGesture() {
-    _cancelGeneration++;
-    _backCancelController.stop();
-    _inBackGesture = false;
-    _cancelingBack = false;
-    _backProgress = 0.0;
-    _backStartTouchY = null;
-    _backCurrentTouchY = null;
-    _ensureUserGestureStopped();
+    _clearBackGestureState();
     widget.route._restoreOpaqueIfSettled();
     _syncSnapshotState();
     if (mounted) setState(() {});
@@ -849,6 +821,87 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
       isDark: theme.brightness == Brightness.dark,
       swipeEdge: _backSwipeEdge,
       verticalDragDelta: dyDelta,
+    );
+  }
+
+  ({PageMorphFrame frame, PageMorphAnchor? activeAnchor}) _resolveFrame(
+    Size screenSize,
+    ThemeData theme, {
+    required bool isSettled,
+  }) {
+    if (isSettled) {
+      return (
+        frame: PageMorphFrame(
+          rect: Offset.zero & screenSize,
+          radius: 0.0,
+          containerColor: Colors.transparent,
+          pageContentOpacity: 1.0,
+          anchorContentOpacity: 0.0,
+          scrimAlpha: 0.0,
+          shadowAlpha: 0.0,
+          overallOpacity: 1.0,
+        ),
+        activeAnchor: null,
+      );
+    }
+    if (_inBackGesture || _cancelingBack) {
+      return (
+        frame: _currentPredictiveFrame(screenSize, theme),
+        activeAnchor: null,
+      );
+    }
+    final pageBg = theme.scaffoldBackgroundColor;
+    final isDark = theme.brightness == Brightness.dark;
+    final exit = widget.route._exitSession;
+    if (widget.animation.status == AnimationStatus.reverse && exit != null) {
+      return (
+        frame: computePageMorphExitFrame(
+          t: widget.animation.value,
+          startProgress: exit.startProgress,
+          startRect: exit.startRect,
+          startRadius: exit.startRadius,
+          startColor: exit.startColor,
+          target: exit.target,
+          screenSize: screenSize,
+          pageBackgroundColor: pageBg,
+          isDark: isDark,
+        ),
+        activeAnchor: exit.target,
+      );
+    }
+    return (
+      frame: computePageMorphOpenFrame(
+        t: widget.animation.value,
+        origin: widget.route.spec.origin,
+        screenSize: screenSize,
+        pageBackgroundColor: pageBg,
+        isDark: isDark,
+      ),
+      activeAnchor: widget.route.spec.origin,
+    );
+  }
+
+  Widget _buildAnchorOverlay(
+    BuildContext context,
+    PageMorphAnchor anchor,
+    double opacity,
+  ) {
+    final content = anchor.contentBuilder!(context);
+    final overlay = IgnorePointer(
+      child: Opacity(
+        opacity: opacity.clamp(0.0, 1.0),
+        child: anchor.centerContent ? Center(child: content) : content,
+      ),
+    );
+    if (anchor.centerContent) {
+      return Positioned.fill(child: overlay);
+    }
+    return Positioned(
+      left: 0,
+      top: 0,
+      width: anchor.rect.width,
+      height: anchor.rect.height,
+      child: overlay,
     );
   }
 
@@ -871,60 +924,18 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
 
     final screenSize = MediaQuery.sizeOf(context);
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
     final pageBg = theme.scaffoldBackgroundColor;
-    final fullRect = Offset.zero & screenSize;
 
     return AnimatedBuilder(
       animation: widget.animation,
       builder: (context, child) {
-        final status = widget.animation.status;
-        final isPredictive = _inBackGesture || _cancelingBack;
-        final isSettled = status == AnimationStatus.completed && !isPredictive;
-
-        final PageMorphFrame frame;
-        final PageMorphAnchor? activeAnchor;
-
-        if (isSettled) {
-          frame = PageMorphFrame(
-            rect: fullRect,
-            radius: 0.0,
-            containerColor: Colors.transparent,
-            pageContentOpacity: 1.0,
-            anchorContentOpacity: 0.0,
-            scrimAlpha: 0.0,
-            shadowAlpha: 0.0,
-            overallOpacity: 1.0,
-          );
-          activeAnchor = null;
-        } else if (isPredictive) {
-          frame = _currentPredictiveFrame(screenSize, theme);
-          activeAnchor = null;
-        } else if (status == AnimationStatus.reverse &&
-            widget.route._exitSession != null) {
-          final exit = widget.route._exitSession!;
-          frame = computePageMorphExitFrame(
-            t: widget.animation.value,
-            startProgress: exit.startProgress,
-            startRect: exit.startRect,
-            startRadius: exit.startRadius,
-            startColor: exit.startColor,
-            target: exit.target,
-            screenSize: screenSize,
-            pageBackgroundColor: pageBg,
-            isDark: isDark,
-          );
-          activeAnchor = exit.target;
-        } else {
-          frame = computePageMorphOpenFrame(
-            t: widget.animation.value,
-            origin: widget.route.spec.origin,
-            screenSize: screenSize,
-            pageBackgroundColor: pageBg,
-            isDark: isDark,
-          );
-          activeAnchor = widget.route.spec.origin;
-        }
+        final isSettled = widget.animation.status == AnimationStatus.completed &&
+            !(_inBackGesture || _cancelingBack);
+        final (:frame, :activeAnchor) = _resolveFrame(
+          screenSize,
+          theme,
+          isSettled: isSettled,
+        );
 
         // 实时记录渲染几何，供中途打断反向时零跳变衔接。
         widget.route._liveFrame
@@ -935,6 +946,8 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
         final widthScale = screenSize.width > 0
             ? (frame.rect.width / screenSize.width).clamp(0.01, 2.0)
             : 1.0;
+        final borderRadius =
+            frame.radius > 0.01 ? BorderRadius.circular(frame.radius) : null;
 
         // 保持固定子树结构，确保静止态与动画态切换时子页面 State 永不重建。
         return Stack(
@@ -955,9 +968,7 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
                 child: DecoratedBox(
                   key: const Key('page-morph-container'),
                   decoration: BoxDecoration(
-                    borderRadius: frame.radius > 0.01
-                        ? BorderRadius.circular(frame.radius)
-                        : null,
+                    borderRadius: borderRadius,
                     boxShadow: frame.shadowAlpha > 0.002
                         ? [
                             BoxShadow(
@@ -970,9 +981,7 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
                         : null,
                   ),
                   child: ClipRRect(
-                    borderRadius: frame.radius > 0.01
-                        ? BorderRadius.circular(frame.radius)
-                        : BorderRadius.zero,
+                    borderRadius: borderRadius ?? BorderRadius.zero,
                     clipBehavior: isSettled ? Clip.none : Clip.antiAlias,
                     child: ColoredBox(
                       color: frame.containerColor,
@@ -1000,34 +1009,11 @@ class _MorphPageTransitionState<T> extends State<_MorphPageTransition<T>>
                           if (activeAnchor != null &&
                               activeAnchor.contentBuilder != null &&
                               frame.anchorContentOpacity > 0.002)
-                            if (activeAnchor.centerContent)
-                              Positioned.fill(
-                                child: IgnorePointer(
-                                  child: Opacity(
-                                    opacity: frame.anchorContentOpacity
-                                        .clamp(0.0, 1.0),
-                                    child: Center(
-                                      child:
-                                          activeAnchor.contentBuilder!(context),
-                                    ),
-                                  ),
-                                ),
-                              )
-                            else
-                              Positioned(
-                                left: 0,
-                                top: 0,
-                                width: activeAnchor.rect.width,
-                                height: activeAnchor.rect.height,
-                                child: IgnorePointer(
-                                  child: Opacity(
-                                    opacity: frame.anchorContentOpacity
-                                        .clamp(0.0, 1.0),
-                                    child:
-                                        activeAnchor.contentBuilder!(context),
-                                  ),
-                                ),
-                              ),
+                            _buildAnchorOverlay(
+                              context,
+                              activeAnchor,
+                              frame.anchorContentOpacity,
+                            ),
                         ],
                       ),
                     ),

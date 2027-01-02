@@ -99,11 +99,25 @@ class StaticBlurBackdropHost extends StatefulWidget {
 class _StaticBlurBackdropHostState extends State<StaticBlurBackdropHost> {
   final GlobalKey _boundaryKey = GlobalKey();
 
+  RenderRepaintBoundary? _readyBoundary() {
+    final renderObject = _boundaryKey.currentContext?.findRenderObject();
+    if (renderObject is! RenderRepaintBoundary ||
+        !renderObject.hasSize ||
+        renderObject.size.isEmpty) {
+      return null;
+    }
+    return renderObject;
+  }
+
   StaticBlurSnapshotController? captureController({
     double pixelRatio = 0.33,
     double blurSigma = 5.0,
   }) {
+    final boundary = _readyBoundary();
+    if (boundary == null) return null;
+
     final immediate = _captureSync(
+      boundary,
       pixelRatio: pixelRatio,
       blurSigma: blurSigma,
     );
@@ -112,17 +126,13 @@ class _StaticBlurBackdropHostState extends State<StaticBlurBackdropHost> {
     }
 
     // 若本帧刚好被按压/涟漪标脏导致 debugNeedsPaint == true，则在本帧绘制完成后补截一次。
-    final renderObject = _boundaryKey.currentContext?.findRenderObject();
-    if (renderObject is! RenderRepaintBoundary ||
-        !renderObject.hasSize ||
-        renderObject.size.isEmpty) {
-      return null;
-    }
-
     final controller = StaticBlurSnapshotController();
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (!mounted || controller.isDisposed) return;
+      final deferredBoundary = _readyBoundary();
+      if (deferredBoundary == null) return;
       final deferred = _captureSync(
+        deferredBoundary,
         pixelRatio: pixelRatio,
         blurSigma: blurSigma,
       );
@@ -133,13 +143,11 @@ class _StaticBlurBackdropHostState extends State<StaticBlurBackdropHost> {
     return controller;
   }
 
-  StaticBlurSnapshot? _captureSync({
+  StaticBlurSnapshot? _captureSync(
+    RenderRepaintBoundary renderObject, {
     double pixelRatio = 0.33,
     double blurSigma = 5.0,
   }) {
-    final renderObject = _boundaryKey.currentContext?.findRenderObject();
-    if (renderObject is! RenderRepaintBoundary) return null;
-    if (!renderObject.hasSize || renderObject.size.isEmpty) return null;
 
     var needsPaint = false;
     assert(() {

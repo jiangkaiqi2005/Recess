@@ -42,17 +42,12 @@ class AppDatabase extends _$AppDatabase {
   /// 每次检查；数据库事务串行执行，避免并发读取重复播种。
   Future<void> seedDefaultSemester() async {
     await transaction(() async {
-      final count = await (select(semesters)
-            ..where((s) => s.isActive.equals(true)))
-          .get();
-      if (count.isNotEmpty) return;
-
-      final anySemester = await select(semesters).get();
-      if (anySemester.isNotEmpty) return;
+      final existing = await (select(semesters)..limit(1)).get();
+      if (existing.isNotEmpty) return;
 
       final now = DateTime.now();
       // 最近一个周一（weekday==1 为周一）
-      final daysSinceMonday = (now.weekday - DateTime.monday) % 7;
+      final daysSinceMonday = now.weekday - DateTime.monday;
       final lastMonday = DateTime(
         now.year,
         now.month,

@@ -51,29 +51,22 @@ class HapticThrottle {
 
   /// 判断在 [now] 时刻是否允许播放 [type]，允许时同步更新时间戳。
   bool shouldPlay(HapticType type, DateTime now) {
-    if (type == HapticType.tick) {
-      final lastStrong = _lastStrongAt;
-      if (lastStrong != null) {
-        final sinceStrong = now.difference(lastStrong);
-        if (!sinceStrong.isNegative && sinceStrong < strongCooldown) {
-          return false;
-        }
-      }
-      final lastTick = _lastTickAt;
-      if (lastTick != null) {
-        final sinceTick = now.difference(lastTick);
-        if (!sinceTick.isNegative && sinceTick < tickMinInterval) {
-          return false;
-        }
-      }
-      _lastTickAt = now;
+    if (type != HapticType.tick) {
+      if (type.isStrong) _lastStrongAt = now;
       return true;
     }
-
-    if (type.isStrong) {
-      _lastStrongAt = now;
+    if (_withinCooldown(_lastStrongAt, now, strongCooldown) ||
+        _withinCooldown(_lastTickAt, now, tickMinInterval)) {
+      return false;
     }
+    _lastTickAt = now;
     return true;
+  }
+
+  static bool _withinCooldown(DateTime? last, DateTime now, Duration window) {
+    if (last == null) return false;
+    final elapsed = now.difference(last);
+    return !elapsed.isNegative && elapsed < window;
   }
 
   /// 清空记录，供测试隔离状态。

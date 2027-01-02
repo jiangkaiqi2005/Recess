@@ -214,13 +214,10 @@ Set<String> conflictNames(List<ImportCourse> courses, List<Course> existing) {
             ..add(b.name);
         }
       }
-      if (dayExisting != null && !names.contains(a.name)) {
-        for (final e in dayExisting) {
-          if (a.overlaps(e)) {
-            names.add(a.name);
-            break;
-          }
-        }
+      if (dayExisting != null &&
+          !names.contains(a.name) &&
+          dayExisting.any(a.overlaps)) {
+        names.add(a.name);
       }
     }
   }

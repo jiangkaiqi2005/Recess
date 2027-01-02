@@ -8,6 +8,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import 'package:recess/core/models/course_platform.dart';
+import 'package:recess/core/models/semester.dart';
 import 'package:recess/core/widgets/action_feedback.dart';
 import 'package:recess/features/import/application/course_capture_orientation.dart';
 import 'package:recess/features/import/application/import_commit.dart';
@@ -43,8 +44,6 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
   SchoolAdapter? _adapter;
   WebViewController? _controller;
   bool _cacheMissRecoveryAttempted = false;
-  final TextEditingController _schoolSearchController = TextEditingController();
-  String _schoolQuery = '';
 
   @override
   void initState() {
@@ -86,7 +85,6 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
   void dispose() {
     _releaseWebView();
     unawaited(_orientationController.leaveCaptureMode());
-    _schoolSearchController.dispose();
     super.dispose();
   }
 
@@ -108,20 +106,26 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
     }
   }
 
+  static bool _isPreviewValid(
+    WebviewCoursePreview? preview,
+    Semester? semester,
+  ) =>
+      preview != null && preview.canSubmit && preview.context.matches(semester);
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(webviewImportProvider);
     final count = state.phase == WebviewPhase.preview ? state.selectedCount : null;
     final semester = ref.watch(activeSemesterProvider).valueOrNull;
-    final previewReady = state.preview != null && state.preview!.canSubmit &&
-        state.preview!.context.matches(semester);
+    final previewReady = _isPreviewValid(state.preview, semester);
+    final title = switch (state.phase) {
+      WebviewPhase.select => '从教务系统导入',
+      WebviewPhase.login => _adapter?.schoolName ?? '登录',
+      WebviewPhase.preview => '选择导入课程',
+    };
     return Scaffold(
       appBar: AppBar(
-        title: Text(state.phase == WebviewPhase.select
-            ? '从教务系统导入'
-            : state.phase == WebviewPhase.login
-                ? (_adapter?.schoolName ?? '登录')
-                : '选择导入课程'),
+        title: Text(title),
         leading: IconButton(
           icon: const Icon(Icons.close),
           onPressed: () => context.pop(),
@@ -132,17 +136,17 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
             tooltip: '课程抓取说明',
             onPressed: () => context.push('/import/guide'),
           ),
-          if (state.phase == WebviewPhase.login)
+          if (state.phase == WebviewPhase.login) ...[
             IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: '刷新',
               onPressed: _refreshWebView,
             ),
-          if (state.phase == WebviewPhase.login)
             TextButton(
               onPressed: state.extracting ? null : _tryExtract,
               child: const Text('抓取课表'),
             ),
+          ],
           if (count != null)
             TextButton(
               onPressed: count == 0 || !previewReady
@@ -152,178 +156,16 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
             ),
         ],
       ),
-      body: _buildBody(state),
+      body: switch (state.phase) {
+        WebviewPhase.select => _SchoolSelectorView(onSelectSchool: _startLogin),
+        WebviewPhase.login => _buildWebView(state),
+        WebviewPhase.preview => _WebviewPreviewView(
+            state: state,
+            previewReady: previewReady,
+            notifier: ref.read(webviewImportProvider.notifier),
+          ),
+      },
     );
-  }
-
-  Widget _buildBody(WebviewImportState state) {
-    switch (state.phase) {
-      case WebviewPhase.select:
-        return _buildSchoolSelector();
-      case WebviewPhase.login:
-        return _buildWebView(state);
-      case WebviewPhase.preview:
-        return _buildPreview(state);
-    }
-  }
-
-  // ── 学校选择 ──
-  Widget _buildSchoolSelector() {
-    final theme = Theme.of(context);
-    final query = _schoolQuery.trim().toLowerCase();
-    final matches = schoolAdapters
-        .where((adapter) => _matchesSchool(adapter, query))
-        .toList(growable: false);
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const ImportTargetSemester(),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.primaryContainer
-                        .withAlpha((0.3 * 255).round()),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline, color: theme.colorScheme.primary),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          '登录和浏览保持竖屏。抓取时会自动调整课表宽度，部分学校会短暂切换横屏。',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Text('通用入口',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    )),
-                const SizedBox(height: 8),
-                _CustomUrlCard(onSubmit: (url) {
-                  _startLogin(createGenericAdapter(url));
-                }),
-                const SizedBox(height: 16),
-                Text('选择学校',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    )),
-                const SizedBox(height: 8),
-                TextField(
-                  key: const Key('school-search-field'),
-                  controller: _schoolSearchController,
-                  onChanged: (value) => setState(() => _schoolQuery = value),
-                  decoration: InputDecoration(
-                    hintText: '搜索学校或教务系统',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _schoolQuery.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: '清空搜索',
-                            onPressed: () {
-                              _schoolSearchController.clear();
-                              setState(() => _schoolQuery = '');
-                            },
-                            icon: const Icon(Icons.clear),
-                          ),
-                    border: const OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                if (matches.isNotEmpty) ...[
-                  Text(
-                    '高校（${matches.length}/${schoolAdapters.length}）',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                if (matches.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: Text(
-                        '没有匹配的学校，可使用上方自定义 URL。',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        if (matches.isNotEmpty)
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverList.builder(
-              itemCount: matches.length,
-              itemBuilder: (context, index) {
-                final adapter = matches[index];
-                return _SchoolCard(
-                  adapter: adapter,
-                  onTap: () => _startLogin(adapter),
-                );
-              },
-            ),
-          ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-          sliver: SliverToBoxAdapter(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.forum_outlined,
-                    size: 20,
-                    color: theme.colorScheme.onSecondaryContainer,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      '标记“系统兼容”的学校复用对应教务产品规则，标记“专用适配”的学校已针对页面结构调优；'
-                      '如页面升级后无法抓取，或列表中没有你的学校，请通过应用商店或 GitHub 反馈学校与课表页信息。',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSecondaryContainer,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  bool _matchesSchool(SchoolAdapter adapter, String query) {
-    if (query.isEmpty) return true;
-    return adapter.schoolName.toLowerCase().contains(query) ||
-        adapter.pinyin.contains(query) ||
-        adapter.systemName.toLowerCase().contains(query) ||
-        adapter.loginUrl.toLowerCase().contains(query);
   }
 
   // ── WebView 登录 ──
@@ -352,119 +194,6 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
               ),
             ),
           ),
-      ],
-    );
-  }
-
-  // ── 预览列表 ──
-  Widget _buildPreview(WebviewImportState state) {
-    if (state.courses.isEmpty && state.skippedCount == 0) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.search_off,
-                  size: 56, color: Theme.of(context).colorScheme.outline),
-              const SizedBox(height: 16),
-              Text('未抓取到课程数据', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              Text(
-                '请确认已登录并进入课表页面，然后点击右上角「抓取课表」',
-                style: Theme.of(context).textTheme.bodySmall,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 20),
-              FilledButton.tonal(
-                onPressed: () =>
-                    ref.read(webviewImportProvider.notifier).backToLogin(),
-                child: const Text('返回重试'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final theme = Theme.of(context);
-    final notifier = ref.read(webviewImportProvider.notifier);
-    final allSelected = state.courses.every((course) => course.selected);
-    return Column(
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          color: theme.colorScheme.surfaceContainerHighest
-              .withAlpha((0.5 * 255).round()),
-          child: Row(
-            children: [
-              Text('共 ${state.courses.length} 门课程',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  )),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: notifier.toggleSelectAll,
-                icon: Icon(
-                  allSelected ? Icons.deselect : Icons.select_all,
-                  size: 18,
-                ),
-                label: Text(allSelected ? '取消全选' : '全选'),
-              ),
-            ],
-          ),
-        ),
-        ImportModeSelector(
-          mode: state.mode,
-          onChanged: notifier.setMode,
-        ),
-        if (state.skippedCount > 0)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            color:
-                theme.colorScheme.errorContainer.withAlpha((0.3 * 255).round()),
-            child: Row(
-              children: [
-                Icon(Icons.warning_amber_rounded,
-                    size: 16, color: theme.colorScheme.error),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '已跳过 ${state.skippedCount} 条课程记录：\n'
-                    '${state.preview?.skippedReasons.entries.map((e) => "${e.key}：${e.value}条").join("；") ?? "课程记录无效"}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.error,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (state.preview != null && (!state.preview!.canSubmit ||
-            !state.preview!.context.matches(ref.watch(activeSemesterProvider).valueOrNull)))
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Text(
-              state.preview!.canSubmit
-                  ? '学期设置已改变，请重新抓取并预览'
-                  : '${state.preview!.weekConflicts.join('；')}。请先核对调整学期并重新预览。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.error,
-              ),
-            ),
-          ),
-        TextButton(
-          onPressed: notifier.backToLogin,
-          child: const Text('返回重新抓取'),
-        ),
-        Expanded(
-          child: ImportPreviewList(
-            courses: state.courses,
-            mode: state.mode,
-            onToggle: notifier.toggle,
-          ),
-        ),
       ],
     );
   }
@@ -523,9 +252,9 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
     );
 
     // Android 平台：允许混合内容（https 页面加载 http 资源）
-    if (controller.platform is AndroidWebViewController) {
-      (controller.platform as AndroidWebViewController)
-          .setMediaPlaybackRequiresUserGesture(false);
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      platform.setMediaPlaybackRequiresUserGesture(false);
     }
 
     _adapter = adapter;
@@ -656,7 +385,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
           TextButton(
             onPressed: () {
               Navigator.of(ctx).pop();
-              _showDebugInfo(context, debugStr);
+              _showDebugInfo(debugStr);
             },
             child: const Text('查看详情'),
           ),
@@ -685,7 +414,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
     );
   }
 
-  void _showDebugInfo(BuildContext context, String debugStr) {
+  void _showDebugInfo(String debugStr) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -713,7 +442,7 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
       return;
     }
     final preview = state.preview;
-    if (preview == null || !preview.canSubmit || !preview.context.matches(semester)) {
+    if (preview == null || !_isPreviewValid(preview, semester)) {
       showMessage(context, '请核对学期设置并重新抓取预览');
       return;
     }
@@ -733,6 +462,309 @@ class _WebviewImportScreenState extends ConsumerState<WebviewImportScreen> {
       if (!mounted) return;
       showMessage(context, '导入失败：$e');
     }
+  }
+}
+
+/// 学校选择与搜索列表（独立持有搜索态，避免键入时重建整页 AppBar）。
+class _SchoolSelectorView extends StatefulWidget {
+  final ValueChanged<SchoolAdapter> onSelectSchool;
+
+  const _SchoolSelectorView({required this.onSelectSchool});
+
+  @override
+  State<_SchoolSelectorView> createState() => _SchoolSelectorViewState();
+}
+
+class _SchoolSelectorViewState extends State<_SchoolSelectorView> {
+  final _searchController = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  bool _matches(SchoolAdapter adapter, String query) {
+    if (query.isEmpty) return true;
+    return adapter.schoolName.toLowerCase().contains(query) ||
+        adapter.pinyin.contains(query) ||
+        adapter.systemName.toLowerCase().contains(query) ||
+        adapter.loginUrl.toLowerCase().contains(query);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _query.trim().toLowerCase();
+    final matches = schoolAdapters
+        .where((adapter) => _matches(adapter, query))
+        .toList(growable: false);
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const ImportTargetSemester(),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer
+                        .withAlpha((0.3 * 255).round()),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline, color: theme.colorScheme.primary),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          '登录和浏览保持竖屏。抓取时会自动调整课表宽度，部分学校会短暂切换横屏。',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text('通用入口',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    )),
+                const SizedBox(height: 8),
+                _CustomUrlCard(
+                  onSubmit: (url) =>
+                      widget.onSelectSchool(createGenericAdapter(url)),
+                ),
+                const SizedBox(height: 16),
+                Text('选择学校',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    )),
+                const SizedBox(height: 8),
+                TextField(
+                  key: const Key('school-search-field'),
+                  controller: _searchController,
+                  onChanged: (value) => setState(() => _query = value),
+                  decoration: InputDecoration(
+                    hintText: '搜索学校或教务系统',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清空搜索',
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _query = '');
+                            },
+                            icon: const Icon(Icons.clear),
+                          ),
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                if (matches.isNotEmpty) ...[
+                  Text(
+                    '高校（${matches.length}/${schoolAdapters.length}）',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ] else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(
+                        '没有匹配的学校，可使用上方自定义 URL。',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (matches.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: matches.length,
+              itemBuilder: (context, index) {
+                final adapter = matches[index];
+                return _SchoolCard(
+                  adapter: adapter,
+                  onTap: () => widget.onSelectSchool(adapter),
+                );
+              },
+            ),
+          ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+          sliver: SliverToBoxAdapter(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.forum_outlined,
+                    size: 20,
+                    color: theme.colorScheme.onSecondaryContainer,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      '标记“系统兼容”的学校复用对应教务产品规则，标记“专用适配”的学校已针对页面结构调优；'
+                      '如页面升级后无法抓取，或列表中没有你的学校，请通过应用商店或 GitHub 反馈学校与课表页信息。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 抓取结果预览列表。
+class _WebviewPreviewView extends StatelessWidget {
+  final WebviewImportState state;
+  final bool previewReady;
+  final WebviewImportNotifier notifier;
+
+  const _WebviewPreviewView({
+    required this.state,
+    required this.previewReady,
+    required this.notifier,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (state.courses.isEmpty && state.skippedCount == 0) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.search_off, size: 56, color: theme.colorScheme.outline),
+              const SizedBox(height: 16),
+              Text('未抓取到课程数据', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(
+                '请确认已登录并进入课表页面，然后点击右上角「抓取课表」',
+                style: theme.textTheme.bodySmall,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              FilledButton.tonal(
+                onPressed: notifier.backToLogin,
+                child: const Text('返回重试'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final allSelected = state.courses.every((course) => course.selected);
+    final preview = state.preview;
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          color: theme.colorScheme.surfaceContainerHighest
+              .withAlpha((0.5 * 255).round()),
+          child: Row(
+            children: [
+              Text('共 ${state.courses.length} 门课程',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  )),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: notifier.toggleSelectAll,
+                icon: Icon(
+                  allSelected ? Icons.deselect : Icons.select_all,
+                  size: 18,
+                ),
+                label: Text(allSelected ? '取消全选' : '全选'),
+              ),
+            ],
+          ),
+        ),
+        ImportModeSelector(
+          mode: state.mode,
+          onChanged: notifier.setMode,
+        ),
+        if (state.skippedCount > 0)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            color:
+                theme.colorScheme.errorContainer.withAlpha((0.3 * 255).round()),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded,
+                    size: 16, color: theme.colorScheme.error),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '已跳过 ${state.skippedCount} 条课程记录：\n'
+                    '${preview?.skippedReasons.entries.map((e) => "${e.key}：${e.value}条").join("；") ?? "课程记录无效"}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (preview != null && !previewReady)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Text(
+              preview.canSubmit
+                  ? '学期设置已改变，请重新抓取并预览'
+                  : '${preview.weekConflicts.join('；')}。请先核对调整学期并重新预览。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ),
+        TextButton(
+          onPressed: notifier.backToLogin,
+          child: const Text('返回重新抓取'),
+        ),
+        Expanded(
+          child: ImportPreviewList(
+            courses: state.courses,
+            mode: state.mode,
+            onToggle: notifier.toggle,
+          ),
+        ),
+      ],
+    );
   }
 }
 

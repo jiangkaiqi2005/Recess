@@ -180,22 +180,12 @@ String formatWeeksSummary(List<int> weeks, {required int totalWeeks}) {
     return totalWeeks == 1 ? '1 周（全周）' : '1–$totalWeeks 周（全周）';
   }
 
-  if (sorted.length >= 2) {
-    var stepTwo = true;
-    for (var i = 1; i < sorted.length; i++) {
-      if (sorted[i] - sorted[i - 1] != 2) {
-        stepTwo = false;
-        break;
-      }
-    }
-    if (stepTwo) {
-      final isOdd = sorted.first.isOdd;
-      final coversSemesterParity =
-          (isOdd && sorted.first == 1 && sorted.last + 2 > totalWeeks) ||
-          (!isOdd && sorted.first == 2 && sorted.last + 2 > totalWeeks);
-      if (sorted.length >= 3 || coversSemesterParity) {
-        return '${sorted.first}–${sorted.last} 周（${isOdd ? '单周' : '双周'}）';
-      }
+  if (_isStepTwo(sorted)) {
+    final isOdd = sorted.first.isOdd;
+    final coversSemesterParity =
+        sorted.first == (isOdd ? 1 : 2) && sorted.last + 2 > totalWeeks;
+    if (sorted.length >= 3 || coversSemesterParity) {
+      return '${sorted.first}–${sorted.last} 周（${isOdd ? '单周' : '双周'}）';
     }
   }
 
@@ -213,6 +203,14 @@ String formatWeeksSummary(List<int> weeks, {required int totalWeeks}) {
   }
   runs.add(start == prev ? '$start' : '$start–$prev');
   return '${runs.join('、')} 周';
+}
+
+bool _isStepTwo(List<int> sorted) {
+  if (sorted.length < 2) return false;
+  for (var i = 1; i < sorted.length; i++) {
+    if (sorted[i] - sorted[i - 1] != 2) return false;
+  }
+  return true;
 }
 
 /// 计算迷你课表纵向展示的总节数：覆盖作息表、同学期其他课程与当前草稿，

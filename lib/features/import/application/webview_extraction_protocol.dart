@@ -88,22 +88,37 @@ class WebviewExtractionProtocol {
   }) async {
     if (!isReady()) return const WebviewExtractSilent();
     final generation = ++_generation;
+    var extracting = true;
+    void stopExtracting() {
+      if (!extracting) return;
+      extracting = false;
+      onExtracting(false);
+    }
+
+    Future<WebviewExtractSilent> exitAborted() async {
+      await leaveCaptureMode();
+      stopExtracting();
+      return const WebviewExtractSilent();
+    }
+
+    Future<T> exitCompleted<T extends WebviewExtractOutcome>(T outcome) async {
+      stopExtracting();
+      await leaveCaptureMode();
+      return outcome;
+    }
+
     onExtracting(true);
     try {
       while (true) {
         // 导航或展开折叠课程可能重建网页，每轮都要先确认布局。
         if (!await _prepareCapture(prepareViewport)) {
           _navRetries = 0;
-          await leaveCaptureMode();
-          onExtracting(false);
-          return const WebviewExtractSilent();
+          return await exitAborted();
         }
         // 等待 SPA 动态渲染完成
         await wait(initialRenderWait);
         if (!isMounted()) {
-          await leaveCaptureMode();
-          onExtracting(false);
-          return const WebviewExtractSilent();
+          return await exitAborted();
         }
 
         final context = await loadPreviewContext();
@@ -113,7 +128,7 @@ class WebviewExtractionProtocol {
         // 适配器导航/等待信号：已跳转课表页或课表仍在加载，延迟后自动重试
         if (decoded is Map<String, dynamic> &&
             (decoded['__nav'] == true || decoded['__pending'] == true)) {
-          onExtracting(false);
+          stopExtracting();
           if (_navRetries >= maxNavRetries) {
             _navRetries = 0;
             await leaveCaptureMode();
@@ -131,6 +146,7 @@ class WebviewExtractionProtocol {
             await leaveCaptureMode();
             return const WebviewExtractSilent();
           }
+          extracting = true;
           onExtracting(true);
           continue;
         }
@@ -148,17 +164,13 @@ class WebviewExtractionProtocol {
           // 抓取为空，捕获调试信息供「查看详情」展示。
           final debugRaw = await executeJs(_debugInfoJs);
           final debugInfo = debugRaw is String ? debugRaw : debugRaw.toString();
-          onExtracting(false);
-          await leaveCaptureMode();
-          return WebviewExtractNotFound(debugInfo);
+          return await exitCompleted(WebviewExtractNotFound(debugInfo));
         }
 
-        onExtracting(false);
-        await leaveCaptureMode();
-        return WebviewExtractPreview(preview);
+        return await exitCompleted(WebviewExtractPreview(preview));
       }
     } catch (e) {
-      onExtracting(false);
+      stopExtracting();
       await leaveCaptureMode();
       if (!isMounted()) return const WebviewExtractSilent();
       // 跳转进行中注入异常（JS 上下文销毁）时静默等待，onPageFinished 会自动重试

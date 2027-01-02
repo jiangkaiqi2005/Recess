@@ -68,8 +68,8 @@ class IcsCourseParser {
       final end = ev['DTEND'] != null ? _parseDateTime(ev['DTEND']!) : null;
 
       final rrule = ev['RRULE'];
-      final interval = (_parseInterval(rrule) ?? 1).clamp(1, 52);
-      final count = _parseCount(rrule);
+      final interval = (_intParam(rrule, 'INTERVAL') ?? 1).clamp(1, 52);
+      final count = _intParam(rrule, 'COUNT');
       final until = _parseUntil(rrule);
       final byDays = _parseByDays(rrule);
 
@@ -86,7 +86,6 @@ class IcsCourseParser {
         interval: interval,
         count: count,
         until: until,
-        semesterStart: semesterStart,
         totalWeeks: totalWeeks,
         firstOccurrence: start,
       );
@@ -132,18 +131,22 @@ class IcsCourseParser {
 
   // 工具：根据节次时间表把 "HH:MM" 反推到最接近的起始节次。
   static int _sectionFromTime(String hhmm) {
-    final parts = hhmm.split(':');
-    if (parts.length != 2) return 1;
-    final mins = (int.tryParse(parts[0]) ?? 0) * 60 + (int.tryParse(parts[1]) ?? 0);
-    int best = 1;
+    final mins = _parseMinutes(hhmm);
+    if (mins == null) return 1;
+    var best = 1;
     final sorted = AppConstants.sectionStartTimes.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     for (final e in sorted) {
-      final sp = e.value.split(':');
-      final sm = (int.tryParse(sp[0]) ?? 0) * 60 + (int.tryParse(sp[1]) ?? 0);
-      if (sm <= mins) best = e.key;
+      final sm = _parseMinutes(e.value);
+      if (sm != null && sm <= mins) best = e.key;
     }
     return best;
+  }
+
+  static int? _parseMinutes(String hhmm) {
+    final parts = hhmm.split(':');
+    if (parts.length != 2) return null;
+    return (int.tryParse(parts[0]) ?? 0) * 60 + (int.tryParse(parts[1]) ?? 0);
   }
 
   /// 把重复事件展开为教学周列表。
@@ -152,7 +155,6 @@ class IcsCourseParser {
     required int interval,
     int? count,
     DateTime? until,
-    required DateTime semesterStart,
     required int totalWeeks,
     required DateTime firstOccurrence,
   }) {
@@ -215,38 +217,24 @@ class IcsCourseParser {
   /// 解析 ICS 日期时间：`20240902T080000`、`...Z`（UTC，按本地处理）、`20240902`。
   static DateTime? _parseDateTime(String s) {
     final v = s.replaceAll('Z', '').trim();
+    if (v.length < 8) return null;
     try {
+      final y = int.parse(v.substring(0, 4));
+      final mo = int.parse(v.substring(4, 6));
+      final d = int.parse(v.substring(6, 8));
       if (v.length >= 15) {
-        final y = int.parse(v.substring(0, 4));
-        final mo = int.parse(v.substring(4, 6));
-        final d = int.parse(v.substring(6, 8));
         final h = int.parse(v.substring(9, 11));
         final mi = int.parse(v.substring(11, 13));
         return DateTime(y, mo, d, h, mi);
-      } else if (v.length >= 8) {
-        final y = int.parse(v.substring(0, 4));
-        final mo = int.parse(v.substring(4, 6));
-        final d = int.parse(v.substring(6, 8));
-        return DateTime(y, mo, d);
       }
+      return DateTime(y, mo, d);
     } catch (_) {
       return null;
     }
-    return null;
   }
 
   static String _hhmm(DateTime dt) =>
       '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-
-  static int? _parseInterval(String? rrule) {
-    if (rrule == null) return null;
-    return _intParam(rrule, 'INTERVAL');
-  }
-
-  static int? _parseCount(String? rrule) {
-    if (rrule == null) return null;
-    return _intParam(rrule, 'COUNT');
-  }
 
   static DateTime? _parseUntil(String? rrule) {
     if (rrule == null) return null;
@@ -263,12 +251,12 @@ class IcsCourseParser {
         .group(1)!
         .split(',')
         .map((d) => _weekdayMap[d.trim().toUpperCase().replaceFirst(RegExp(r'^[+-]?\d+'), '')])
-        .where((d) => d != null)
-        .cast<int>()
+        .nonNulls
         .toList();
   }
 
-  static int? _intParam(String rrule, String key) {
+  static int? _intParam(String? rrule, String key) {
+    if (rrule == null) return null;
     final m = RegExp('$key=([0-9]+)').firstMatch(rrule);
     if (m == null) return null;
     return int.tryParse(m.group(1)!);

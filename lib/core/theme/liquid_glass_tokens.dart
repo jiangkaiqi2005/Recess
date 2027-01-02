@@ -186,6 +186,18 @@ const List<BoxShadow> _darkSolidShadows = [
   ),
 ];
 
+double _selectByModeAndTheme({
+  required bool isShader,
+  required bool isDark,
+  required double shaderLight,
+  required double shaderDark,
+  required double frostedLight,
+  required double frostedDark,
+}) {
+  if (isShader) return isDark ? shaderDark : shaderLight;
+  return isDark ? frostedDark : frostedLight;
+}
+
 /// 按表面档位、明暗主题与运行期渲染模式解析完整光学令牌。
 LiquidGlassTokens resolveLiquidGlassTokens({
   required LiquidGlassVariant variant,
@@ -219,12 +231,41 @@ LiquidGlassTokens resolveLiquidGlassTokens({
   final isShader = mode == LiquidGlassRenderMode.liquidShader &&
       variant.usesLensRefraction;
   final shadows = isDark ? _darkGlassShadows : _lightGlassShadows;
+  final refractingSpecular = _selectByModeAndTheme(
+    isShader: isShader,
+    isDark: isDark,
+    shaderLight: 1.0,
+    shaderDark: 0.88,
+    frostedLight: 0.90,
+    frostedDark: 0.72,
+  );
+  final refractingRimWidth = _selectByModeAndTheme(
+    isShader: isShader,
+    isDark: isDark,
+    shaderLight: 1.5,
+    shaderDark: 1.4,
+    frostedLight: 1.25,
+    frostedDark: 1.25,
+  );
 
   switch (variant) {
     case LiquidGlassVariant.capsule:
-      final baseAlpha = isShader
-          ? (isDark ? 0.34 : 0.42)
-          : (isDark ? 0.56 : 0.62);
+      final baseAlpha = _selectByModeAndTheme(
+        isShader: isShader,
+        isDark: isDark,
+        shaderLight: 0.42,
+        shaderDark: 0.34,
+        frostedLight: 0.62,
+        frostedDark: 0.56,
+      );
+      final borderAlpha = _selectByModeAndTheme(
+        isShader: isShader,
+        isDark: isDark,
+        shaderLight: 0.76,
+        shaderDark: 0.28,
+        frostedLight: 0.58,
+        frostedDark: 0.16,
+      );
       final centerBase =
           isDark ? const Color(0xFF223048) : const Color(0xFFFFFFFF);
       final edgeBase =
@@ -239,23 +280,32 @@ LiquidGlassTokens resolveLiquidGlassTokens({
         lensScale: isShader ? 18.0 : 0.0,
         bevelWidth: isShader ? 15.0 : 0.0,
         dispersion: isShader ? 0.8 : 0.0,
-        specularIntensity: isShader
-            ? (isDark ? 0.88 : 1.0)
-            : (isDark ? 0.72 : 0.90),
-        rimStrokeWidth: isShader ? (isDark ? 1.4 : 1.5) : 1.25,
+        specularIntensity: refractingSpecular,
+        rimStrokeWidth: refractingRimWidth,
         centerTint: centerBase.withValues(alpha: baseAlpha * 0.84),
         edgeTint: edgeBase.withValues(alpha: baseAlpha * 0.44),
-        borderColor: isDark
-            ? Colors.white.withValues(alpha: isShader ? 0.28 : 0.16)
-            : Colors.white.withValues(alpha: isShader ? 0.76 : 0.58),
+        borderColor: Colors.white.withValues(alpha: borderAlpha),
         morphAnchorColor: solidSurface,
         shadows: shadows,
       );
 
     case LiquidGlassVariant.regularRuler:
-      final baseAlpha = isShader
-          ? (isDark ? 0.72 : 0.68)
-          : (isDark ? 0.76 : 0.74);
+      final baseAlpha = _selectByModeAndTheme(
+        isShader: isShader,
+        isDark: isDark,
+        shaderLight: 0.68,
+        shaderDark: 0.72,
+        frostedLight: 0.74,
+        frostedDark: 0.76,
+      );
+      final borderAlpha = _selectByModeAndTheme(
+        isShader: isShader,
+        isDark: isDark,
+        shaderLight: 0.72,
+        shaderDark: 0.26,
+        frostedLight: 0.55,
+        frostedDark: 0.16,
+      );
       final centerBase =
           isDark ? const Color(0xFF162032) : const Color(0xFFFFFFFF);
       final edgeBase =
@@ -270,15 +320,11 @@ LiquidGlassTokens resolveLiquidGlassTokens({
         lensScale: isShader ? 16.0 : 0.0,
         bevelWidth: isShader ? 14.0 : 0.0,
         dispersion: isShader ? 0.6 : 0.0,
-        specularIntensity: isShader
-            ? (isDark ? 0.88 : 1.0)
-            : (isDark ? 0.72 : 0.90),
-        rimStrokeWidth: isShader ? (isDark ? 1.4 : 1.5) : 1.25,
+        specularIntensity: refractingSpecular,
+        rimStrokeWidth: refractingRimWidth,
         centerTint: centerBase.withValues(alpha: baseAlpha),
         edgeTint: edgeBase.withValues(alpha: isDark ? 0.56 : 0.48),
-        borderColor: isDark
-            ? Colors.white.withValues(alpha: isShader ? 0.26 : 0.16)
-            : Colors.white.withValues(alpha: isShader ? 0.72 : 0.55),
+        borderColor: Colors.white.withValues(alpha: borderAlpha),
         morphAnchorColor: solidSurface,
         shadows: shadows,
       );
@@ -301,9 +347,7 @@ LiquidGlassTokens resolveLiquidGlassTokens({
         rimStrokeWidth: 1.35,
         centerTint: fillBase.withValues(alpha: baseAlpha),
         edgeTint: fillBase.withValues(alpha: (baseAlpha - 0.04).clamp(0.0, 1.0)),
-        borderColor: isDark
-            ? Colors.white.withValues(alpha: 0.18)
-            : Colors.white.withValues(alpha: 0.64),
+        borderColor: Colors.white.withValues(alpha: isDark ? 0.18 : 0.64),
         morphAnchorColor: solidSurface,
         shadows: shadows,
       );

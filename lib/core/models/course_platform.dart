@@ -92,61 +92,69 @@ CoursePlatformGroups parseCoursePlatformGroups(
   Object? raw, {
   List<ImportDiagnostic>? diagnostics,
 }) {
-  void skip(String record, String reason) => diagnostics?.add(
-        ImportDiagnostic(
-          kind: ImportDiagnosticKind.skipped,
-          record: record,
-          reason: reason,
-        ),
-      );
-
   final CoursePlatformGroups result = {};
   if (raw is! Map) return result;
   for (final entry in raw.entries) {
     final courseName = entry.key.toString().trim();
     final items = entry.value;
     if (courseName.isEmpty || items is! List) {
-      skip(
+      _recordSkipped(
+        diagnostics,
         courseName.isEmpty ? '课程平台' : '课程平台「$courseName」',
         '分组格式非法',
       );
       continue;
     }
     for (var i = 0; i < items.length; i++) {
-      final record = '课程平台「$courseName」第${i + 1}条';
-      final item = items[i];
-      if (item is! Map) {
-        skip(record, '非对象');
-        continue;
-      }
-      final purpose = CoursePlatformPurpose.fromKey(
-        item['purpose']?.toString(),
+      final parsed = _parsePlatformItem(
+        items[i],
+        record: '课程平台「$courseName」第${i + 1}条',
+        diagnostics: diagnostics,
       );
-      final name = item['name']?.toString().trim() ?? '';
-      if (purpose == null || name.isEmpty) {
-        skip(record, '用途或平台名非法');
-        continue;
+      if (parsed != null) {
+        result.putIfAbsent(courseName, () => []).add(parsed);
       }
-      final rawUrl = item['url']?.toString();
-      var url = rawUrl == null ? null : normalizePlatformUrl(rawUrl);
-      if (url != null && url.isNotEmpty && !isAllowedPlatformUrl(url)) {
-        url = null;
-        diagnostics?.add(ImportDiagnostic(
-          kind: ImportDiagnosticKind.partial,
-          record: record,
-          reason: '链接协议不允许，已忽略',
-        ));
-      }
-      result
-          .putIfAbsent(courseName, () => [])
-          .add(
-            CoursePlatform(
-              purpose: purpose,
-              name: name,
-              url: url == null || url.isEmpty ? null : url,
-            ),
-          );
     }
   }
   return result;
+}
+
+void _recordSkipped(
+  List<ImportDiagnostic>? diagnostics,
+  String record,
+  String reason,
+) {
+  diagnostics?.add(ImportDiagnostic(
+    kind: ImportDiagnosticKind.skipped,
+    record: record,
+    reason: reason,
+  ));
+}
+
+CoursePlatform? _parsePlatformItem(
+  Object? item, {
+  required String record,
+  List<ImportDiagnostic>? diagnostics,
+}) {
+  if (item is! Map) {
+    _recordSkipped(diagnostics, record, '非对象');
+    return null;
+  }
+  final purpose = CoursePlatformPurpose.fromKey(item['purpose']?.toString());
+  final name = item['name']?.toString().trim() ?? '';
+  if (purpose == null || name.isEmpty) {
+    _recordSkipped(diagnostics, record, '用途或平台名非法');
+    return null;
+  }
+  final normalized = normalizePlatformUrl(item['url']?.toString() ?? '');
+  String? url = normalized.isEmpty ? null : normalized;
+  if (url != null && !isAllowedPlatformUrl(url)) {
+    url = null;
+    diagnostics?.add(ImportDiagnostic(
+      kind: ImportDiagnosticKind.partial,
+      record: record,
+      reason: '链接协议不允许，已忽略',
+    ));
+  }
+  return CoursePlatform(purpose: purpose, name: name, url: url);
 }

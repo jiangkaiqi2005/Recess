@@ -64,6 +64,8 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
     _applyPaint(week);
   }
 
+  int get _maxWeek => math.max(40, _lastTotalWeeks);
+
   void _applyPaint(int week) {
     if (week == _lastPaintedWeek) return;
     _lastPaintedWeek = week;
@@ -72,15 +74,71 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
     final hasWeek = ref.read(courseFormProvider).weeks.contains(week);
     if (hasWeek != target) {
       AppHaptics.tick();
-      ref
-          .read(courseFormProvider.notifier)
-          .toggleWeek(week, maxWeek: math.max(40, _lastTotalWeeks));
+      ref.read(courseFormProvider.notifier).toggleWeek(week, maxWeek: _maxWeek);
     }
   }
 
   void _endPaint() {
     _paintSelected = null;
     _lastPaintedWeek = null;
+  }
+
+  Widget _buildWeekGrid({
+    required int totalWeeks,
+    required Set<int> weekSet,
+    required Color softTint,
+    required Color inkColor,
+    required Color unselectedColor,
+    required CourseFormNotifier form,
+  }) {
+    final rowCount = (totalWeeks + 5) ~/ 6;
+    // 6 列连续融合色带（支持点选与横向/长按滑动连续涂抹）
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (e) => _pointerDownPos = e.position,
+      onPointerUp: (_) => _pointerDownPos = null,
+      onPointerCancel: (_) => _pointerDownPos = null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: (d) =>
+            _startPaint(d.globalPosition, initialDownPos: _pointerDownPos),
+        onHorizontalDragUpdate: (d) => _updatePaint(d.globalPosition),
+        onHorizontalDragEnd: (_) => _endPaint(),
+        onHorizontalDragCancel: _endPaint,
+        onLongPressStart: (d) =>
+            _startPaint(d.globalPosition, initialDownPos: _pointerDownPos),
+        onLongPressMoveUpdate: (d) => _updatePaint(d.globalPosition),
+        onLongPressEnd: (_) => _endPaint(),
+        onLongPressCancel: _endPaint,
+        child: Column(
+          key: const Key('course-edit-weeks-wrap'),
+          children: [
+            for (var row = 0; row < rowCount; row++) ...[
+              if (row > 0) const SizedBox(height: 6),
+              Row(
+                children: [
+                  for (var col = 0; col < 6; col++)
+                    Expanded(
+                      child: _buildGridSlot(
+                        week: row * 6 + col + 1,
+                        totalWeeks: totalWeeks,
+                        weekSet: weekSet,
+                        softTint: softTint,
+                        inkColor: inkColor,
+                        unselectedColor: unselectedColor,
+                        onToggle: (w) {
+                          AppHaptics.tick();
+                          form.toggleWeek(w, maxWeek: _maxWeek);
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -111,38 +169,7 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
       dark: isDark,
       style: paletteStyle,
     );
-    final weekSet = weeks.toSet();
-    final summary = formatWeeksSummary(weeks, totalWeeks: totalWeeks);
     final form = ref.read(courseFormProvider.notifier);
-    final rowCount = (totalWeeks + 5) ~/ 6;
-
-    Widget quickAction(String label, VoidCallback onPressed) => Expanded(
-          child: TextButton(
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 30),
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(7),
-              ),
-              foregroundColor: colorScheme.onSurfaceVariant,
-              textStyle: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            onPressed: () {
-              AppHaptics.tick();
-              onPressed();
-            },
-            child: Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        );
 
     return Container(
       decoration: BoxDecoration(
@@ -156,79 +183,14 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            button: true,
+          _WeeksHeader(
             expanded: _expanded,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                key: const Key('course-edit-weeks-header'),
-                onTap: () {
-                  AppHaptics.tick();
-                  setState(() => _expanded = !_expanded);
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 11,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.calendar_today_outlined,
-                        size: 16,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '上课周次',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            summary,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: colorScheme.onSurface,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (!_expanded) ...[
-                        const SizedBox(width: 6),
-                        Text(
-                          '已选 ${weeks.length} 周',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                      const SizedBox(width: 4),
-                      Icon(
-                        _expanded
-                            ? Icons.keyboard_arrow_up_rounded
-                            : Icons.keyboard_arrow_down_rounded,
-                        size: 18,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+            summary: formatWeeksSummary(weeks, totalWeeks: totalWeeks),
+            selectedCount: weeks.length,
+            onToggle: () {
+              AppHaptics.tick();
+              setState(() => _expanded = !_expanded);
+            },
           ),
           if (_expanded)
             Padding(
@@ -236,96 +198,20 @@ class _CourseWeeksSelectorState extends ConsumerState<CourseWeeksSelector> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 单行 5 等分快捷条，绝不折行
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: surfaceMuted,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(3),
-                      child: Row(
-                        children: [
-                          quickAction(
-                            '全选',
-                            () => form.setAllWeeks(
-                              List.generate(totalWeeks, (i) => i + 1),
-                            ),
-                          ),
-                          quickAction('单周', () => form.setOddWeeks(totalWeeks)),
-                          quickAction('双周', () => form.setEvenWeeks(totalWeeks)),
-                          quickAction('反选', () => form.invertWeeks(totalWeeks)),
-                          quickAction('清空', form.clearWeeks),
-                        ],
-                      ),
-                    ),
+                  _QuickWeeksBar(
+                    backgroundColor: surfaceMuted,
+                    foregroundColor: colorScheme.onSurfaceVariant,
+                    totalWeeks: totalWeeks,
+                    form: form,
                   ),
                   const SizedBox(height: 10),
-                  // 6 列连续融合色带（支持点选与横向/长按滑动连续涂抹）
-                  Listener(
-                    behavior: HitTestBehavior.translucent,
-                    onPointerDown: (e) {
-                      if (!mounted) return;
-                      _pointerDownPos = e.position;
-                    },
-                    onPointerUp: (_) {
-                      if (!mounted) return;
-                      _pointerDownPos = null;
-                    },
-                    onPointerCancel: (_) {
-                      if (!mounted) return;
-                      _pointerDownPos = null;
-                    },
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onHorizontalDragStart: (d) => _startPaint(
-                        d.globalPosition,
-                        initialDownPos: _pointerDownPos,
-                      ),
-                      onHorizontalDragUpdate: (d) =>
-                          _updatePaint(d.globalPosition),
-                      onHorizontalDragEnd: (_) => _endPaint(),
-                      onHorizontalDragCancel: _endPaint,
-                      onLongPressStart: (d) => _startPaint(
-                        d.globalPosition,
-                        initialDownPos: _pointerDownPos,
-                      ),
-                      onLongPressMoveUpdate: (d) =>
-                          _updatePaint(d.globalPosition),
-                      onLongPressEnd: (_) => _endPaint(),
-                      onLongPressCancel: _endPaint,
-                      child: Column(
-                        key: const Key('course-edit-weeks-wrap'),
-                        children: [
-                          for (var row = 0; row < rowCount; row++) ...[
-                            if (row > 0) const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                for (var col = 0; col < 6; col++)
-                                  Expanded(
-                                    child: _buildGridSlot(
-                                      week: row * 6 + col + 1,
-                                      totalWeeks: totalWeeks,
-                                      weekSet: weekSet,
-                                      softTint: softTint,
-                                      inkColor: inkColor,
-                                      unselectedColor:
-                                          colorScheme.onSurfaceVariant,
-                                      onToggle: (w) {
-                                        AppHaptics.tick();
-                                        form.toggleWeek(
-                                          w,
-                                          maxWeek: math.max(40, totalWeeks),
-                                        );
-                                      },
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
+                  _buildWeekGrid(
+                    totalWeeks: totalWeeks,
+                    weekSet: weeks.toSet(),
+                    softTint: softTint,
+                    inkColor: inkColor,
+                    unselectedColor: colorScheme.onSurfaceVariant,
+                    form: form,
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -430,6 +316,160 @@ class _WeekRibbonCell extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WeeksHeader extends StatelessWidget {
+  final bool expanded;
+  final String summary;
+  final int selectedCount;
+  final VoidCallback onToggle;
+
+  const _WeeksHeader({
+    required this.expanded,
+    required this.summary,
+    required this.selectedCount,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: const Key('course-edit-weeks-header'),
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.calendar_today_outlined,
+                  size: 16,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '上课周次',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      summary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: colorScheme.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ),
+                if (!expanded) ...[
+                  const SizedBox(width: 6),
+                  Text(
+                    '已选 $selectedCount 周',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 4),
+                Icon(
+                  expanded
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickWeeksBar extends StatelessWidget {
+  final Color backgroundColor;
+  final Color foregroundColor;
+  final int totalWeeks;
+  final CourseFormNotifier form;
+
+  const _QuickWeeksBar({
+    required this.backgroundColor,
+    required this.foregroundColor,
+    required this.totalWeeks,
+    required this.form,
+  });
+
+  Widget _action(String label, VoidCallback onPressed) => Expanded(
+        child: TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 30),
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(7),
+            ),
+            foregroundColor: foregroundColor,
+            textStyle: const TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          onPressed: () {
+            AppHaptics.tick();
+            onPressed();
+          },
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    // 单行 5 等分快捷条，绝不折行
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Row(
+          children: [
+            _action(
+              '全选',
+              () => form.setAllWeeks(List.generate(totalWeeks, (i) => i + 1)),
+            ),
+            _action('单周', () => form.setOddWeeks(totalWeeks)),
+            _action('双周', () => form.setEvenWeeks(totalWeeks)),
+            _action('反选', () => form.invertWeeks(totalWeeks)),
+            _action('清空', form.clearWeeks),
+          ],
         ),
       ),
     );

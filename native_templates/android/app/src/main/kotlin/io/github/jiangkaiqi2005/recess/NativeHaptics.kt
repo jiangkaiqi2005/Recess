@@ -43,73 +43,26 @@ enum class HapticSemantic(val wireName: String) {
  *   `CONTEXT_CLICK` / `LONG_PRESS`（避开被吞的 `KEYBOARD_TAP` / `VIRTUAL_KEY`）。
  */
 enum class HapticVendor(
-    val preferViewFirst: Boolean,
-    val allowPrimitives: Boolean,
-    val forceMediaUsage: Boolean,
-    val useVivoSafeFallback: Boolean,
-    private vararg val tokens: String,
+    val preferViewFirst: Boolean = true,
+    val allowPrimitives: Boolean = true,
+    val forceMediaUsage: Boolean = false,
+    val useVivoSafeFallback: Boolean = false,
+    private val tokens: Set<String> = emptySet(),
 ) {
     VIVO(
         preferViewFirst = false,
         allowPrimitives = false,
         forceMediaUsage = true,
         useVivoSafeFallback = true,
-        "vivo",
-        "iqoo",
+        tokens = setOf("vivo", "iqoo"),
     ),
-    XIAOMI(
-        preferViewFirst = true,
-        allowPrimitives = true,
-        forceMediaUsage = false,
-        useVivoSafeFallback = false,
-        "xiaomi",
-        "redmi",
-        "poco",
-        "blackshark",
-    ),
-    OPPO(
-        preferViewFirst = true,
-        allowPrimitives = true,
-        forceMediaUsage = false,
-        useVivoSafeFallback = false,
-        "oppo",
-        "oneplus",
-        "realme",
-    ),
-    HUAWEI(
-        preferViewFirst = false,
-        allowPrimitives = true,
-        forceMediaUsage = false,
-        useVivoSafeFallback = false,
-        "huawei",
-    ),
-    HONOR(
-        preferViewFirst = false,
-        allowPrimitives = true,
-        forceMediaUsage = false,
-        useVivoSafeFallback = false,
-        "honor",
-    ),
-    SAMSUNG(
-        preferViewFirst = false,
-        allowPrimitives = true,
-        forceMediaUsage = false,
-        useVivoSafeFallback = false,
-        "samsung",
-    ),
-    MEIZU(
-        preferViewFirst = true,
-        allowPrimitives = true,
-        forceMediaUsage = false,
-        useVivoSafeFallback = false,
-        "meizu",
-    ),
-    OTHER(
-        preferViewFirst = true,
-        allowPrimitives = true,
-        forceMediaUsage = false,
-        useVivoSafeFallback = false,
-    );
+    XIAOMI(tokens = setOf("xiaomi", "redmi", "poco", "blackshark")),
+    OPPO(tokens = setOf("oppo", "oneplus", "realme")),
+    HUAWEI(preferViewFirst = false, tokens = setOf("huawei")),
+    HONOR(preferViewFirst = false, tokens = setOf("honor")),
+    SAMSUNG(preferViewFirst = false, tokens = setOf("samsung")),
+    MEIZU(tokens = setOf("meizu")),
+    OTHER;
 
     companion object {
         fun of(manufacturer: String?, brand: String? = null): HapticVendor =
@@ -119,9 +72,7 @@ enum class HapticVendor(
             // 必须用 Locale.ROOT，防止土耳其语等区域下 "VIVO"/"Xiaomi" 小写出现无点 ı 导致匹配失效。
             val normalized = raw?.trim()?.lowercase(Locale.ROOT).orEmpty()
             if (normalized.isEmpty()) return null
-            return entries.firstOrNull { vendor ->
-                vendor.tokens.any { token -> normalized == token }
-            }
+            return entries.firstOrNull { vendor -> normalized in vendor.tokens }
         }
     }
 }
@@ -445,8 +396,7 @@ class AndroidNativeHaptics(context: Context) {
     }
 
     private val vibratorAvailable: Boolean by lazy {
-        val v = vibrator ?: return@lazy false
-        runCatching { v.hasVibrator() }.getOrDefault(true)
+        vibrator != null && hasVibrator
     }
 
     private val hasAmplitudeControl: Boolean by lazy {
@@ -496,7 +446,15 @@ class AndroidNativeHaptics(context: Context) {
             supportedPrimitives = supportedPrimitives,
             vibratorAvailable = vibratorAvailable,
         )
-        val executor = object : HapticExecutor {
+        return NativeHapticsDispatcher.dispatch(
+            semantic,
+            capabilities,
+            createExecutor(decorView),
+        )
+    }
+
+    private fun createExecutor(decorView: View?): HapticExecutor =
+        object : HapticExecutor {
             override fun performViewFeedback(constant: Int): Boolean {
                 val view = decorView ?: return false
                 if (!view.isAttachedToWindow) return false
@@ -536,8 +494,6 @@ class AndroidNativeHaptics(context: Context) {
                 }.getOrDefault(false)
             }
         }
-        return NativeHapticsDispatcher.dispatch(semantic, capabilities, executor)
-    }
 
     private fun readSystemHapticEnabled(): Boolean =
         runCatching {

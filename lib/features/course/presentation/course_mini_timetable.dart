@@ -71,8 +71,6 @@ class CourseMiniTimetableCard extends ConsumerWidget {
       peers: otherPeers,
       draftEndSection: fullWeek ? 1 : endSection,
     );
-    final unitH = _miniGridHeight / visibleSections;
-    final axisTicks = miniTimetableAxisTicks(visibleSections);
 
     final draftSnapshot = Course(
       id: id,
@@ -101,10 +99,6 @@ class CourseMiniTimetableCard extends ConsumerWidget {
     final isDark = theme.brightness == Brightness.dark;
     final colorScheme = theme.colorScheme;
     final surfaceSubtle = AppColors.surfaceSubtle(theme.brightness);
-    final peerFill =
-        isDark ? const Color(0x14EDF2FC) : const Color(0x13182033);
-    final peerTextColor =
-        isDark ? const Color(0x70EDF2FC) : const Color(0x6B182033);
     final paletteStyle = ref.watch(coursePaletteStyleProvider);
     final selectedInk = courseTintedInkColor(
       colorValue,
@@ -137,240 +131,47 @@ class CourseMiniTimetableCard extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 星期表头行：选中星期禁止底色框、圆角背景或边框，仅改变文字色与加粗。
-          Row(
-            children: [
-              SizedBox(
-                width: 22,
-                child: Center(
-                  child: Text(
-                    '节',
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      color: colorScheme.onSurfaceVariant.withAlpha(170),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 2),
-              Expanded(
-                child: Row(
-                  children: [
-                    for (var i = 0; i < 7; i++) ...[
-                      if (i > 0) const SizedBox(width: 2),
-                      Expanded(
-                        child: _WeekdayHeaderCell(
-                          day: i + 1,
-                          label: '周${AppConstants.weekdayLabels[i]}',
-                          selected: !fullWeek && dayOfWeek == i + 1,
-                          interactive: !fullWeek,
-                          selectedColor: selectedInk,
-                          unselectedColor: colorScheme.onSurfaceVariant,
-                          onTap: () {
-                            AppHaptics.tick();
-                            ref
-                                .read(courseFormProvider.notifier)
-                                .setDayOfWeek(i + 1);
-                          },
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+          _MiniWeekdayHeader(
+            fullWeek: fullWeek,
+            selectedDay: dayOfWeek,
+            selectedColor: selectedInk,
+            unselectedColor: colorScheme.onSurfaceVariant,
+            onSelectDay: (day) {
+              AppHaptics.tick();
+              ref.read(courseFormProvider.notifier).setDayOfWeek(day);
+            },
           ),
           if (fullWeek)
-            Container(
-              key: const Key('course-edit-fullweek-preview'),
-              height: 24,
-              margin: const EdgeInsets.only(top: 2, bottom: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: liveDisplayColor,
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${name.trim().isEmpty ? '未命名整周课' : name.trim()} · 整周',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    formatWeeksSummary(weeks, totalWeeks: totalWeeks),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
+            _FullWeekPreviewBar(
+              name: name,
+              weeks: weeks,
+              totalWeeks: totalWeeks,
+              color: liveDisplayColor,
             )
           else
             const SizedBox(height: 4),
-          // 152 dp 微缩 7 列课表网格（7 列统一中性底色，严禁列高亮）
-          SizedBox(
-            height: _miniGridHeight,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 22,
-                  height: _miniGridHeight,
-                  child: Stack(
-                    children: [
-                      for (final tick in axisTicks)
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          top: (tick - 1) * unitH,
-                          height: unitH,
-                          child: Center(
-                            child: Text(
-                              '$tick',
-                              style: TextStyle(
-                                fontSize: 9,
-                                color: colorScheme.onSurfaceVariant
-                                    .withAlpha(165),
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 2),
-                Expanded(
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < 7; i++) ...[
-                        if (i > 0) const SizedBox(width: 2),
-                        Expanded(
-                          child: Container(
-                            key: Key('course-edit-mini-col-${i + 1}'),
-                            height: _miniGridHeight,
-                            decoration: BoxDecoration(
-                              color: surfaceSubtle,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTapUp: fullWeek
-                                  ? null
-                                  : (details) {
-                                      final next = computeMiniGridTapRange(
-                                        dy: details.localPosition.dy,
-                                        gridHeight: _miniGridHeight,
-                                        visibleSections: visibleSections,
-                                        currentStart: startSection,
-                                        currentEnd: endSection,
-                                      );
-                                      AppHaptics.tick();
-                                      ref
-                                          .read(courseFormProvider.notifier)
-                                          .setSlot(
-                                            dayOfWeek: i + 1,
-                                            startSection: next.startSection,
-                                            endSection: next.endSection,
-                                          );
-                                    },
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  for (final peer in peersByDay[i])
-                                    Positioned(
-                                      left: 1.5,
-                                      right: 1.5,
-                                      top: ((peer.startSection - 1) * unitH + 1)
-                                          .clamp(0.0, _miniGridHeight - 4.0),
-                                      height: math.max(
-                                        4.0,
-                                        math.min(
-                                          _miniGridHeight -
-                                              ((peer.startSection - 1) * unitH +
-                                                  1),
-                                          (peer.endSection -
-                                                      peer.startSection +
-                                                      1) *
-                                                  unitH -
-                                              2,
-                                        ),
-                                      ),
-                                      child: IgnorePointer(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: peerFill,
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                          ),
-                                          child: ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                            child: Padding(
-                                              padding: const EdgeInsets.all(2),
-                                              child: Text(
-                                                peer.name,
-                                                style: TextStyle(
-                                                  fontSize: 8,
-                                                  fontWeight: FontWeight.w600,
-                                                  height: 1.1,
-                                                  color: peerTextColor,
-                                                ),
-                                                overflow: TextOverflow.clip,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  if (!fullWeek && dayOfWeek == i + 1)
-                                    Positioned.fill(
-                                      child: IgnorePointer(
-                                        child: _MiniLiveCourseBlock(
-                                          key: const Key(
-                                            'course-edit-live-block',
-                                          ),
-                                          name: name,
-                                          location: location,
-                                          fillColor: liveDisplayColor,
-                                          isDark: isDark,
-                                          topFraction:
-                                              (startSection - 1) /
-                                                  visibleSections,
-                                          heightFraction:
-                                              (endSection - startSection + 1) /
-                                                  visibleSections,
-                                          gridHeight: _miniGridHeight,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
+          _MiniTimetableGrid(
+            fullWeek: fullWeek,
+            draft: draftSnapshot,
+            visibleSections: visibleSections,
+            peersByDay: peersByDay,
+            liveDisplayColor: liveDisplayColor,
+            onTapColumn: (day, dy) {
+              final next = computeMiniGridTapRange(
+                dy: dy,
+                gridHeight: _miniGridHeight,
+                visibleSections: visibleSections,
+                currentStart: startSection,
+                currentEnd: endSection,
+              );
+              AppHaptics.tick();
+              ref.read(courseFormProvider.notifier).setSlot(
+                    dayOfWeek: day,
+                    startSection: next.startSection,
+                    endSection: next.endSection,
+                  );
+            },
           ),
-          // 实时状态 / 冲突提示条
           if (conflicts.isNotEmpty)
             _ConflictBanner(
               key: const Key('course-edit-conflict-banner'),
@@ -378,49 +179,366 @@ class CourseMiniTimetableCard extends ConsumerWidget {
               isDark: isDark,
             )
           else
-            Container(
-              key: const Key('course-edit-status-banner'),
-              margin: const EdgeInsets.only(top: 7),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: surfaceSubtle,
-                borderRadius: BorderRadius.circular(10),
+            _MiniStatusBanner(
+              fullWeek: fullWeek,
+              weekCount: weeks.length,
+              startSection: startSection,
+              endSection: endSection,
+              sectionTimes: sectionTimes,
+              surfaceSubtle: surfaceSubtle,
+              textColor: colorScheme.onSurfaceVariant,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniWeekdayHeader extends StatelessWidget {
+  final bool fullWeek;
+  final int selectedDay;
+  final Color selectedColor;
+  final Color unselectedColor;
+  final ValueChanged<int> onSelectDay;
+
+  const _MiniWeekdayHeader({
+    required this.fullWeek,
+    required this.selectedDay,
+    required this.selectedColor,
+    required this.unselectedColor,
+    required this.onSelectDay,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // 星期表头行：选中星期禁止底色框、圆角背景或边框，仅改变文字色与加粗。
+    return Row(
+      children: [
+        SizedBox(
+          width: 22,
+          child: Center(
+            child: Text(
+              '节',
+              style: TextStyle(
+                fontSize: 9.5,
+                color: unselectedColor.withAlpha(170),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      fullWeek
-                          ? '预览：全天行横跨 7 列显示'
-                          : '点上方网格可直接改星期与节次 · 无冲突',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        const SizedBox(width: 2),
+        Expanded(
+          child: Row(
+            children: [
+              for (var i = 0; i < 7; i++) ...[
+                if (i > 0) const SizedBox(width: 2),
+                Expanded(
+                  child: _WeekdayHeaderCell(
+                    day: i + 1,
+                    label: '周${AppConstants.weekdayLabels[i]}',
+                    selected: !fullWeek && selectedDay == i + 1,
+                    interactive: !fullWeek,
+                    selectedColor: selectedColor,
+                    unselectedColor: unselectedColor,
+                    onTap: () => onSelectDay(i + 1),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _FullWeekPreviewBar extends StatelessWidget {
+  final String name;
+  final List<int> weeks;
+  final int totalWeeks;
+  final Color color;
+
+  const _FullWeekPreviewBar({
+    required this.name,
+    required this.weeks,
+    required this.totalWeeks,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = name.trim();
+    return Container(
+      key: const Key('course-edit-fullweek-preview'),
+      height: 24,
+      margin: const EdgeInsets.only(top: 2, bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${trimmed.isEmpty ? '未命名整周课' : trimmed} · 整周',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            formatWeeksSummary(weeks, totalWeeks: totalWeeks),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniTimetableGrid extends StatelessWidget {
+  final bool fullWeek;
+  final Course draft;
+  final int visibleSections;
+  final List<List<Course>> peersByDay;
+  final Color liveDisplayColor;
+  final void Function(int day, double dy) onTapColumn;
+
+  const _MiniTimetableGrid({
+    required this.fullWeek,
+    required this.draft,
+    required this.visibleSections,
+    required this.peersByDay,
+    required this.liveDisplayColor,
+    required this.onTapColumn,
+  });
+
+  Widget _buildPeerBlock(
+    Course peer, {
+    required double unitH,
+    required Color peerFill,
+    required Color peerTextColor,
+  }) {
+    final rawTop = (peer.startSection - 1) * unitH + 1;
+    final top = rawTop.clamp(0.0, _miniGridHeight - 4.0);
+    final height = math.max(
+      4.0,
+      math.min(
+        _miniGridHeight - rawTop,
+        (peer.endSection - peer.startSection + 1) * unitH - 2,
+      ),
+    );
+    return Positioned(
+      left: 1.5,
+      right: 1.5,
+      top: top,
+      height: height,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: peerFill,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.all(2),
+              child: Text(
+                peer.name,
+                style: TextStyle(
+                  fontSize: 8,
+                  fontWeight: FontWeight.w600,
+                  height: 1.1,
+                  color: peerTextColor,
+                ),
+                overflow: TextOverflow.clip,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final surfaceSubtle = AppColors.surfaceSubtle(theme.brightness);
+    final peerFill =
+        isDark ? const Color(0x14EDF2FC) : const Color(0x13182033);
+    final peerTextColor =
+        isDark ? const Color(0x70EDF2FC) : const Color(0x6B182033);
+    final axisLabelColor = theme.colorScheme.onSurfaceVariant.withAlpha(165);
+    final unitH = _miniGridHeight / visibleSections;
+    final axisTicks = miniTimetableAxisTicks(visibleSections);
+
+    // 152 dp 微缩 7 列课表网格（7 列统一中性底色，严禁列高亮）
+    return SizedBox(
+      height: _miniGridHeight,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 22,
+            height: _miniGridHeight,
+            child: Stack(
+              children: [
+                for (final tick in axisTicks)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: (tick - 1) * unitH,
+                    height: unitH,
+                    child: Center(
+                      child: Text(
+                        '$tick',
+                        style: TextStyle(
+                          fontSize: 9,
+                          color: axisLabelColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    fullWeek
-                        ? '${weeks.length} 周'
-                        : formatSectionTimeRange(
-                            startSection: startSection,
-                            endSection: endSection,
-                            sectionTimes: sectionTimes,
-                          ),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: colorScheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+              ],
+            ),
+          ),
+          const SizedBox(width: 2),
+          Expanded(
+            child: Row(
+              children: [
+                for (var i = 0; i < 7; i++) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  Expanded(
+                    child: Container(
+                      key: Key('course-edit-mini-col-${i + 1}'),
+                      height: _miniGridHeight,
+                      decoration: BoxDecoration(
+                        color: surfaceSubtle,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: fullWeek
+                            ? null
+                            : (d) => onTapColumn(i + 1, d.localPosition.dy),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            for (final peer in peersByDay[i])
+                              _buildPeerBlock(
+                                peer,
+                                unitH: unitH,
+                                peerFill: peerFill,
+                                peerTextColor: peerTextColor,
+                              ),
+                            if (!fullWeek && draft.dayOfWeek == i + 1)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: _MiniLiveCourseBlock(
+                                    key: const Key('course-edit-live-block'),
+                                    name: draft.name,
+                                    location: draft.location,
+                                    fillColor: liveDisplayColor,
+                                    isDark: isDark,
+                                    topFraction: (draft.startSection - 1) /
+                                        visibleSections,
+                                    heightFraction: (draft.endSection -
+                                            draft.startSection +
+                                            1) /
+                                        visibleSections,
+                                    gridHeight: _miniGridHeight,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniStatusBanner extends StatelessWidget {
+  final bool fullWeek;
+  final int weekCount;
+  final int startSection;
+  final int endSection;
+  final Map<int, SectionTime> sectionTimes;
+  final Color surfaceSubtle;
+  final Color textColor;
+
+  const _MiniStatusBanner({
+    required this.fullWeek,
+    required this.weekCount,
+    required this.startSection,
+    required this.endSection,
+    required this.sectionTimes,
+    required this.surfaceSubtle,
+    required this.textColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('course-edit-status-banner'),
+      margin: const EdgeInsets.only(top: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: surfaceSubtle,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              fullWeek
+                  ? '预览：全天行横跨 7 列显示'
+                  : '点上方网格可直接改星期与节次 · 无冲突',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: textColor,
               ),
             ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            fullWeek
+                ? '$weekCount 周'
+                : formatSectionTimeRange(
+                    startSection: startSection,
+                    endSection: endSection,
+                    sectionTimes: sectionTimes,
+                  ),
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
         ],
       ),
     );

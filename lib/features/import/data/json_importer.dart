@@ -133,33 +133,32 @@ class JsonCourseImporter {
       return null;
     }
 
-    List<int> weeks;
-    if (m['weeks'] is List) {
-      final rawWeeks = (m['weeks'] as List).map(toIntOrNull).toList();
-      final inRange = rawWeeks
-          .where((w) =>
-              w != null && w >= 1 && (totalWeeks == null || w <= totalWeeks))
-          .cast<int>()
-          .toList();
-      final outOfRange = rawWeeks
-          .where((w) =>
-              w != null && (w < 1 || (totalWeeks != null && w > totalWeeks)))
-          .length;
-      if (inRange.isEmpty) {
-        skip('周次为空');
-        return null;
-      }
-      if (outOfRange > 0) {
-        diagnostics.add(ImportDiagnostic(
-          kind: ImportDiagnosticKind.partial,
-          record: record,
-          reason: '$outOfRange 个周次超出学期范围，已忽略',
-        ));
-      }
-      weeks = inRange;
-    } else {
+    final rawWeeks = m['weeks'];
+    if (rawWeeks is! List) {
       skip('缺少周次');
       return null;
+    }
+    final weeks = <int>[];
+    var outOfRange = 0;
+    for (final item in rawWeeks) {
+      final w = toIntOrNull(item);
+      if (w == null) continue;
+      if (w >= 1 && (totalWeeks == null || w <= totalWeeks)) {
+        weeks.add(w);
+      } else {
+        outOfRange++;
+      }
+    }
+    if (weeks.isEmpty) {
+      skip('周次为空');
+      return null;
+    }
+    if (outOfRange > 0) {
+      diagnostics.add(ImportDiagnostic(
+        kind: ImportDiagnosticKind.partial,
+        record: record,
+        reason: '$outOfRange 个周次超出学期范围，已忽略',
+      ));
     }
 
     final colorValue = parseHexColor(

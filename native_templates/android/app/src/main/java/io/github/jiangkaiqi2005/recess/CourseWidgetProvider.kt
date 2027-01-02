@@ -21,7 +21,6 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import java.time.LocalDateTime
 
 open class CourseWidgetProvider : AppWidgetProvider() {
 
@@ -51,7 +50,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
                         ComponentName(context, provider.javaClass)
                     )
                     if (appWidgetIds.isEmpty()) continue
-                    val selection = sharedSelection ?: provider.loadSelection(context).also {
+                    val selection = sharedSelection ?: WidgetData.loadSelection(context).also {
                         sharedSelection = it
                     }
                     provider.updateWidgetsWithSelection(
@@ -84,7 +83,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         if (appWidgetIds.isEmpty()) return
-        val selection = loadSelection(context)
+        val selection = WidgetData.loadSelection(context)
         updateWidgetsWithSelection(context, appWidgetManager, appWidgetIds, selection)
         // 每次渲染后安排下一次上下课/零点刷新；上面已显式通知数据变化，
         // 闹钟触发时 onReceive 会重新渲染并再次安排，不会越积越多。
@@ -102,7 +101,7 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             context,
             appWidgetManager,
             intArrayOf(appWidgetId),
-            loadSelection(context)
+            WidgetData.loadSelection(context)
         )
     }
 
@@ -136,16 +135,6 @@ open class CourseWidgetProvider : AppWidgetProvider() {
             android.R.id.background,
             cardHeight.toFloat(),
             TypedValue.COMPLEX_UNIT_DIP
-        )
-    }
-
-    private fun loadSelection(context: Context): WidgetSelection {
-        val data = WidgetData.load(context)
-        return WidgetSelector.select(
-            now = LocalDateTime.now(),
-            occurrences = data.occurrences,
-            days = data.days,
-            loaded = data.loaded
         )
     }
 

@@ -9,15 +9,10 @@ import 'package:recess/core/motion/app_motion.dart';
 /// （例如已在当前周再次点击底栏「课表」提示可长按）。
 class PressScaleController extends ChangeNotifier {
   double _pendingNudgeVelocity = 0.0;
-  int _nudgeVersion = 0;
-
-  double get _velocity => _pendingNudgeVelocity;
-  int get _version => _nudgeVersion;
 
   /// 施加负向初速度脉冲并用 [AppMotion.pop] 弹回 1.0，全程连续无跳变。
   void nudge({double velocity = -2.6}) {
     _pendingNudgeVelocity = velocity;
-    _nudgeVersion++;
     notifyListeners();
   }
 }
@@ -48,12 +43,11 @@ class _PressScaleSpringState extends State<PressScaleSpring>
     vsync: this,
     value: 1.0,
   );
-  int _handledNudgeVersion = 0;
 
   @override
   void initState() {
     super.initState();
-    _attachController(widget.controller);
+    widget.controller?.addListener(_onControllerNudge);
     if (widget.pressed) {
       _anim.value = widget.pressedScale;
     }
@@ -64,7 +58,7 @@ class _PressScaleSpringState extends State<PressScaleSpring>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller?.removeListener(_onControllerNudge);
-      _attachController(widget.controller);
+      widget.controller?.addListener(_onControllerNudge);
     }
     if (widget.pressed != oldWidget.pressed ||
         (widget.pressed && widget.pressedScale != oldWidget.pressedScale)) {
@@ -72,18 +66,11 @@ class _PressScaleSpringState extends State<PressScaleSpring>
     }
   }
 
-  void _attachController(PressScaleController? controller) {
-    if (controller == null) return;
-    _handledNudgeVersion = controller._version;
-    controller.addListener(_onControllerNudge);
-  }
-
   void _onControllerNudge() {
     final ctrl = widget.controller;
-    if (ctrl == null || ctrl._version == _handledNudgeVersion) return;
-    _handledNudgeVersion = ctrl._version;
-    if (!mounted || AppMotion.reduceMotion(context)) return;
-    final impulseVelocity = math.min(_anim.velocity, 0.0) + ctrl._velocity;
+    if (ctrl == null || !mounted || AppMotion.reduceMotion(context)) return;
+    final impulseVelocity =
+        math.min(_anim.velocity, 0.0) + ctrl._pendingNudgeVelocity;
     AppMotion.animateSpring(
       _anim,
       spring: AppMotion.pop,
@@ -182,21 +169,23 @@ class _TactilePressState extends State<TactilePress> {
     _setPressed(true);
   }
 
+  void _releasePress() {
+    _activePointer = null;
+    _downPosition = null;
+    _setPressed(false);
+  }
+
   void _handlePointerMove(PointerMoveEvent event) {
     if (!mounted || event.pointer != _activePointer || !_pressed) return;
     final start = _downPosition;
     if (start != null && (event.position - start).distance > kTouchSlop) {
-      _activePointer = null;
-      _downPosition = null;
-      _setPressed(false);
+      _releasePress();
     }
   }
 
   void _handlePointerEnd(PointerEvent event) {
     if (!mounted || event.pointer != _activePointer) return;
-    _activePointer = null;
-    _downPosition = null;
-    _setPressed(false);
+    _releasePress();
   }
 
   @override

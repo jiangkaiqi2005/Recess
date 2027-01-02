@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import java.io.File
@@ -54,37 +55,52 @@ class MainActivity : FlutterActivity() {
             val type = call.argument<String>("type")
             result.success(nativeHaptics.play(type, window?.decorView))
         }
-        MethodChannel(messenger,
-            "io.github.jiangkaiqi2005.recess/update").setMethodCallHandler { call, result ->
+        MethodChannel(
+            messenger,
+            "io.github.jiangkaiqi2005.recess/update"
+        ).setMethodCallHandler { call, result ->
             if (call.method != "installApk") {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
-            try {
-                val path = call.argument<String>("path")
-                val allowed = File(cacheDir, "recess_updates/update.apk").canonicalFile
-                val apk = path?.let { File(it).canonicalFile }
-                if (apk != allowed || !allowed.isFile) {
-                    result.error("INVALID_APK", "安装包不存在，请重新下载", null)
-                    return@setMethodCallHandler
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    !packageManager.canRequestPackageInstalls()) {
-                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:$packageName")))
-                    result.success(false)
-                    return@setMethodCallHandler
-                }
-                val uri = FileProvider.getUriForFile(this,
-                    "$packageName.update_provider", allowed)
-                startActivity(Intent(Intent.ACTION_VIEW).apply {
+            handleInstallApk(call, result)
+        }
+    }
+
+    private fun handleInstallApk(call: MethodCall, result: MethodChannel.Result) {
+        try {
+            val path = call.argument<String>("path")
+            val allowed = File(cacheDir, "recess_updates/update.apk").canonicalFile
+            val apk = path?.let { File(it).canonicalFile }
+            if (apk != allowed || !allowed.isFile) {
+                result.error("INVALID_APK", "安装包不存在，请重新下载", null)
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !packageManager.canRequestPackageInstalls()) {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+                result.success(false)
+                return
+            }
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.update_provider",
+                allowed
+            )
+            startActivity(
+                Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, "application/vnd.android.package-archive")
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                })
-                result.success(true)
-            } catch (error: Exception) {
-                result.error("INSTALL_FAILED", "无法打开系统安装页，请稍后重试", null)
-            }
+                }
+            )
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("INSTALL_FAILED", "无法打开系统安装页，请稍后重试", null)
         }
     }
 }

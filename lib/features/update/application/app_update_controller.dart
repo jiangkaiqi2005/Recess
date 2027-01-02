@@ -88,20 +88,9 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
     );
 
     try {
-      if (automatic) {
-        final prefs = await SharedPreferences.getInstance();
-        final lastMillis = prefs.getInt(_lastAutomaticCheckKey);
-        if (lastMillis != null) {
-          final last = DateTime.fromMillisecondsSinceEpoch(lastMillis);
-          if (DateTime.now().difference(last) < _automaticCheckInterval) {
-            state = previousState;
-            return null;
-          }
-        }
-        await prefs.setInt(
-          _lastAutomaticCheckKey,
-          DateTime.now().millisecondsSinceEpoch,
-        );
+      if (automatic && !await _claimAutomaticCheckSlot()) {
+        state = previousState;
+        return null;
       }
 
       final packageInfo = await PackageInfo.fromPlatform();
@@ -155,32 +144,12 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
 
   Future<void> _downloadAndInstall(AppRelease release) async {
     try {
-      if (_downloadedChecksum != release.sha256 ||
-          _downloadedApk == null ||
-          !await _downloadedApk!.exists()) {
+      if (!_hasMatchingApk(release) || !await _downloadedApk!.exists()) {
         if (!mounted || _cancelRequested) return;
-        final apk = await _downloader.download(release, (progress) {
-          if (!mounted || _cancelRequested) return;
-          final fraction =
-              progress.total > 0
-                  ? (progress.received / progress.total).clamp(0.0, 1.0)
-                  : 0.0;
-          final source = progress.sourceIndex > 0 ? '已切换备用源 · ' : '';
-          final speed =
-              progress.bytesPerSecond >= 1024 * 1024
-                  ? '${(progress.bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s'
-                  : '${(progress.bytesPerSecond / 1024).toStringAsFixed(0)} KB/s';
-          state = AppUpdateState(
-            status: AppUpdateStatus.downloading,
-            installedVersion: state.installedVersion,
-            release: release,
-            progress: fraction,
-            message:
-                fraction >= 1
-                    ? '下载完成，正在校验安装包…'
-                    : '${source}正在下载 ${(fraction * 100).round()}% · $speed',
-          );
-        });
+        final apk = await _downloader.download(
+          release,
+          (progress) => _onDownloadProgress(release, progress),
+        );
         _downloadedApk = apk;
         _downloadedChecksum = release.sha256;
       }
@@ -215,6 +184,53 @@ class AppUpdateController extends StateNotifier<AppUpdateState> {
 
   bool get hasDownloadedApk =>
       _downloadedApk != null && _downloadedChecksum == state.release?.sha256;
+
+  Future<bool> _claimAutomaticCheckSlot() async {
+    final prefs = await SharedPreferences.getInstance();
+    final lastMillis = prefs.getInt(_lastAutomaticCheckKey);
+    if (lastMillis != null) {
+      final last = DateTime.fromMillisecondsSinceEpoch(lastMillis);
+      if (DateTime.now().difference(last) < _automaticCheckInterval) {
+        return false;
+      }
+    }
+    await prefs.setInt(
+      _lastAutomaticCheckKey,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    return true;
+  }
+
+  bool _hasMatchingApk(AppRelease release) =>
+      _downloadedChecksum == release.sha256 && _downloadedApk != null;
+
+  void _onDownloadProgress(
+    AppRelease release,
+    UpdateDownloadProgress progress,
+  ) {
+    if (!mounted || _cancelRequested) return;
+    final fraction =
+        progress.total > 0
+            ? (progress.received / progress.total).clamp(0.0, 1.0)
+            : 0.0;
+    final source = progress.sourceIndex > 0 ? '已切换备用源 · ' : '';
+    final speed = _formatSpeed(progress.bytesPerSecond);
+    state = AppUpdateState(
+      status: AppUpdateStatus.downloading,
+      installedVersion: state.installedVersion,
+      release: release,
+      progress: fraction,
+      message:
+          fraction >= 1
+              ? '下载完成，正在校验安装包…'
+              : '${source}正在下载 ${(fraction * 100).round()}% · $speed',
+    );
+  }
+
+  static String _formatSpeed(double bytesPerSecond) =>
+      bytesPerSecond >= 1024 * 1024
+          ? '${(bytesPerSecond / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+          : '${(bytesPerSecond / 1024).toStringAsFixed(0)} KB/s';
 
   Future<void> cancelDownload() async {
     if (state.status != AppUpdateStatus.downloading) return;

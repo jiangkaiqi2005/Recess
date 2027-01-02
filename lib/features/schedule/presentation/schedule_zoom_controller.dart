@@ -132,10 +132,10 @@ class ScheduleZoomController {
   /// 直接暴露给底栏指示器与卡片渲染层监听的单一 `zoom` 源。
   Animation<double> get zoomListenable => _zoomController;
 
-  /// 连续天数（0 = 第 1 周周一，含首尾周橡皮筋偏移）。
-  double get day => _dayController.value;
-
   int get _maxDay => maxContinuousDayIndex(_totalWeeks);
+
+  int get _settledSlidePage =>
+      _pageSlideController.value.round().clamp(0, _totalWeeks - 1);
 
   /// 逻辑上是否处于单日态（或正在放大/拖动中）。
   bool get isZoomed => isZoomedNotifier.value;
@@ -280,8 +280,7 @@ class ScheduleZoomController {
     final clampedMax = _maxDay.toDouble();
 
     if (semesterChanged && (isZoomed || _zoomController.value > 0.001)) {
-      _suppressPageSync = true;
-      try {
+      _withoutPageSync(() {
         _stopProgrammaticPageSlide();
         _zoomController.stop();
         _dayController.stop();
@@ -294,16 +293,13 @@ class ScheduleZoomController {
         _pendingScrollToNowWeek = null;
         _zoomController.value = 0.0;
         _dayController.value = _dayController.value.clamp(0.0, clampedMax);
-      } finally {
-        _suppressPageSync = false;
-      }
+      });
       _updateDiscreteNotifiers();
       return;
     }
 
     var clamped = false;
-    _suppressPageSync = true;
-    try {
+    _withoutPageSync(() {
       if (_dayController.value > clampedMax) {
         _dayController.stop();
         _dayController.value = clampedMax;
@@ -321,9 +317,7 @@ class ScheduleZoomController {
           clamped = true;
         }
       }
-    } finally {
-      _suppressPageSync = false;
-    }
+    });
 
     if (clamped) {
       _updateWideNotifiers();
@@ -358,19 +352,17 @@ class ScheduleZoomController {
     if (alreadyZoomed) {
       // 已在放大途中或单日态：连续弹簧滑到目标天（不跳变、零 tick）。
       _updateDiscreteNotifiers();
-      _animateDayTo(
-        safeDay,
-        reduceMotion: reduceMotion,
+      AppMotion.animateSpring(
+        _dayController,
         spring: spring ?? AppMotion.settle,
+        to: safeDay.toDouble(),
+        reduceMotion: reduceMotion,
       );
     } else {
-      _suppressPageSync = true;
-      try {
+      _withoutPageSync(() {
         _dayController.stop();
         _dayController.value = safeDay.toDouble();
-      } finally {
-        _suppressPageSync = false;
-      }
+      });
       // 先翻 isZoomedNotifier 再同步页码，确保从整周态放大时立即取消旧滑页活动并落位。
       _updateDiscreteNotifiers();
       _syncPageIfActive();
@@ -455,9 +447,8 @@ class ScheduleZoomController {
     final safeTarget = dayIndex.clamp(0, _maxDay);
     final targetPage = safeTarget ~/ 7;
     final targetWeek = targetPage + 1;
-    final currentPage = _isProgrammaticPageSlide
-        ? _pageSlideController.value.round().clamp(0, _totalWeeks - 1)
-        : focusedDayIndex ~/ 7;
+    final currentPage =
+        _isProgrammaticPageSlide ? _settledSlidePage : focusedDayIndex ~/ 7;
     final effectiveSpring = spring ?? AppMotion.settle;
 
     _syncPageDuringExit = false;
@@ -491,10 +482,11 @@ class ScheduleZoomController {
       );
     } else {
       _stopProgrammaticPageSlide();
-      _animateDayTo(
-        safeTarget,
-        reduceMotion: false,
+      AppMotion.animateSpring(
+        _dayController,
         spring: effectiveSpring,
+        to: safeTarget.toDouble(),
+        reduceMotion: false,
       );
     }
 
@@ -530,51 +522,11 @@ class ScheduleZoomController {
     _clampingNegativeRebound = false;
     final exitSpring = spring ?? AppMotion.exit;
 
-    if (!syncPage) {
-      _syncPageDuringExit = false;
-      _stopProgrammaticPageSlide();
-      _dayController.stop();
-    } else if (_isProgrammaticPageSlide) {
-      _syncPageDuringExit = true;
-      final settledPage = _pageSlideController.value
-          .round()
-          .clamp(0, _totalWeeks - 1);
-      // 保留 _dayController 当前位置不强行覆写，避免跨周滑入过半前被打断时七列几何单帧大跳变；
-      // 页码收敛完全由 _pageSlideController 驱动，zoom -> 0 时各列原地平滑收拢回 7 等分。
-      _dayController.stop();
-      AppMotion.animateSpring(
-        _pageSlideController,
-        spring: exitSpring,
-        to: settledPage.toDouble(),
-        reduceMotion: reduceMotion,
-      );
-      if (reduceMotion || !_pageSlideController.isAnimating) {
-        _finishExitPageAlignment(settledPage);
-      }
-    } else {
-      final settledDay = focusedDayIndex;
-      final currentPageVal = computeContinuousDayPage(
-        day: _dayController.value,
-        totalWeeks: _totalWeeks,
-      );
-      final settledPage = settledDay ~/ 7;
-      final needsPageAlign =
-          (currentPageVal - settledPage).abs() > 0.002 ||
-              (_dayController.value - settledDay).abs() > 0.002;
-      _syncPageDuringExit = needsPageAlign;
-      if ((_dayController.value - settledDay).abs() > 0.001) {
-        AppMotion.animateSpring(
-          _dayController,
-          spring: exitSpring,
-          to: settledDay.toDouble(),
-          reduceMotion: reduceMotion,
-        );
-      }
-      if (needsPageAlign && (reduceMotion || !_dayController.isAnimating)) {
-        _finishExitPageAlignment(settledPage);
-      }
-    }
-
+    _alignPageForExit(
+      syncPage: syncPage,
+      spring: exitSpring,
+      reduceMotion: reduceMotion,
+    );
     AppMotion.animateSpring(
       _zoomController,
       spring: exitSpring,
@@ -583,6 +535,57 @@ class ScheduleZoomController {
       reduceMotion: reduceMotion,
     );
     _updateDiscreteNotifiers();
+  }
+
+  void _alignPageForExit({
+    required bool syncPage,
+    required SpringDescription spring,
+    required bool reduceMotion,
+  }) {
+    if (!syncPage) {
+      _syncPageDuringExit = false;
+      _stopProgrammaticPageSlide();
+      _dayController.stop();
+      return;
+    }
+    if (_isProgrammaticPageSlide) {
+      _syncPageDuringExit = true;
+      final settledPage = _settledSlidePage;
+      // 保留 _dayController 当前位置不强行覆写，避免跨周滑入过半前被打断时七列几何单帧大跳变；
+      // 页码收敛完全由 _pageSlideController 驱动，zoom -> 0 时各列原地平滑收拢回 7 等分。
+      _dayController.stop();
+      AppMotion.animateSpring(
+        _pageSlideController,
+        spring: spring,
+        to: settledPage.toDouble(),
+        reduceMotion: reduceMotion,
+      );
+      if (reduceMotion || !_pageSlideController.isAnimating) {
+        _finishExitPageAlignment(settledPage);
+      }
+      return;
+    }
+    final settledDay = focusedDayIndex;
+    final currentPageVal = computeContinuousDayPage(
+      day: _dayController.value,
+      totalWeeks: _totalWeeks,
+    );
+    final settledPage = settledDay ~/ 7;
+    final needsPageAlign =
+        (currentPageVal - settledPage).abs() > 0.002 ||
+            (_dayController.value - settledDay).abs() > 0.002;
+    _syncPageDuringExit = needsPageAlign;
+    if ((_dayController.value - settledDay).abs() > 0.001) {
+      AppMotion.animateSpring(
+        _dayController,
+        spring: spring,
+        to: settledDay.toDouble(),
+        reduceMotion: reduceMotion,
+      );
+    }
+    if (needsPageAlign && (reduceMotion || !_dayController.isAnimating)) {
+      _finishExitPageAlignment(settledPage);
+    }
   }
 
   // ---- 底栏指示器 1:1 实时拖动 ----
@@ -608,13 +611,10 @@ class ScheduleZoomController {
           ((viewedWeek - 1) * 7 + (todayWeekday - 1)).clamp(0, _maxDay);
       _captureCurrentVerticalOffset(viewedWeek);
       _stopProgrammaticPageSlide();
-      _suppressPageSync = true;
-      try {
+      _withoutPageSync(() {
         _dayController.stop();
         _dayController.value = previewDay.toDouble();
-      } finally {
-        _suppressPageSync = false;
-      }
+      });
     }
   }
 
@@ -643,71 +643,21 @@ class ScheduleZoomController {
   }) {
     if (!_dockDragging) return;
     _dockDragging = false;
+
+    if (_dockBlockedNoCurrentWeek) {
+      _finishBlockedDockDrag(
+        velocityPerSegment: velocityPerSegment,
+        reduceMotion: reduceMotion,
+        onBlockedNoCurrentWeek: onBlockedNoCurrentWeek,
+      );
+      return;
+    }
+
     final wantsToday = resolveDockDragWantsToday(
       zoom: _zoomController.value,
       velocityPerSegment: velocityPerSegment,
     );
-
-    if (_dockBlockedNoCurrentWeek) {
-      final triedToEnter =
-          _dockBlockedAccumulatedDelta >= 0.35 || velocityPerSegment > 1.5;
-      _dockBlockedNoCurrentWeek = false;
-      _dockBlockedAccumulatedDelta = 0.0;
-      _targetZoom = 0.0;
-      // 严禁把正向甩动速度注入 _zoomController（防止未开学/已结束时冲高放大网格）；
-      // 向左挤压时仅允许负向回弹并在回到 0.0 处截停，绝不越过 0.0 进入单日态。
-      final safeVelocity = velocityPerSegment < 0.0 ? velocityPerSegment : 0.0;
-      _clampingNegativeRebound = safeVelocity < 0.0;
-      AppMotion.animateSpring(
-        _zoomController,
-        spring: safeVelocity < 0.0 ? AppMotion.fling : AppMotion.settle,
-        to: 0.0,
-        velocity: safeVelocity,
-        reduceMotion: reduceMotion,
-      );
-      if (triedToEnter) {
-        onBlockedNoCurrentWeek();
-      }
-      _updateDiscreteNotifiers();
-      return;
-    }
-
-    if (wantsToday) {
-      _clampingNegativeRebound = false;
-      final todayDay = _dockTodayDayIndex;
-      if (_dockStartedFromWeek &&
-          todayDay != null &&
-          currentWeek != null &&
-          viewedWeek != currentWeek) {
-        zoomToTodayFromWeek(
-          currentPage: viewedWeek - 1,
-          todayDayIndex: todayDay,
-          reduceMotion: reduceMotion,
-          jumpToPageSilently: jumpToPageSilently,
-          spring: AppMotion.fling,
-          velocity: velocityPerSegment,
-        );
-      } else {
-        _targetZoom = 1.0;
-        AppMotion.animateSpring(
-          _zoomController,
-          spring: AppMotion.fling,
-          to: 1.0,
-          velocity: velocityPerSegment,
-          reduceMotion: reduceMotion,
-        );
-        if (_dockStartedFromWeek &&
-            todayDay != null &&
-            currentWeek != null &&
-            viewedWeek == currentWeek) {
-          _scheduleScrollToCurrentTime(
-            currentWeek,
-            reduceMotion: reduceMotion,
-          );
-        }
-        _updateDiscreteNotifiers();
-      }
-    } else {
+    if (!wantsToday) {
       // 若起始已在 0.0 且向左甩动（纯负侧挤压），保留向左弹性压缩但阻止二次回弹穿入正区。
       final startsAtZero = _zoomController.value <= 0.005;
       exitToWeek(
@@ -718,7 +668,67 @@ class ScheduleZoomController {
       if (startsAtZero && velocityPerSegment < 0.0) {
         _clampingNegativeRebound = true;
       }
+      return;
     }
+
+    _clampingNegativeRebound = false;
+    final todayDay = _dockTodayDayIndex;
+    if (_dockStartedFromWeek &&
+        todayDay != null &&
+        currentWeek != null &&
+        viewedWeek != currentWeek) {
+      zoomToTodayFromWeek(
+        currentPage: viewedWeek - 1,
+        todayDayIndex: todayDay,
+        reduceMotion: reduceMotion,
+        jumpToPageSilently: jumpToPageSilently,
+        spring: AppMotion.fling,
+        velocity: velocityPerSegment,
+      );
+      return;
+    }
+    _targetZoom = 1.0;
+    AppMotion.animateSpring(
+      _zoomController,
+      spring: AppMotion.fling,
+      to: 1.0,
+      velocity: velocityPerSegment,
+      reduceMotion: reduceMotion,
+    );
+    if (_dockStartedFromWeek &&
+        todayDay != null &&
+        currentWeek != null &&
+        viewedWeek == currentWeek) {
+      _scheduleScrollToCurrentTime(currentWeek, reduceMotion: reduceMotion);
+    }
+    _updateDiscreteNotifiers();
+  }
+
+  void _finishBlockedDockDrag({
+    required double velocityPerSegment,
+    required bool reduceMotion,
+    required VoidCallback onBlockedNoCurrentWeek,
+  }) {
+    final triedToEnter =
+        _dockBlockedAccumulatedDelta >= 0.35 || velocityPerSegment > 1.5;
+    _dockBlockedNoCurrentWeek = false;
+    _dockBlockedAccumulatedDelta = 0.0;
+    _targetZoom = 0.0;
+    // 严禁把正向甩动速度注入 _zoomController（防止未开学/已结束时冲高放大网格）；
+    // 向左挤压时仅允许负向回弹并在回到 0.0 处截停，绝不越过 0.0 进入单日态。
+    final safeVelocity = velocityPerSegment < 0.0 ? velocityPerSegment : 0.0;
+    _clampingNegativeRebound = safeVelocity < 0.0;
+    AppMotion.animateSpring(
+      _zoomController,
+      spring: safeVelocity < 0.0 ? AppMotion.fling : AppMotion.settle,
+      to: 0.0,
+      velocity: safeVelocity,
+      reduceMotion: reduceMotion,
+    );
+    if (triedToEnter) {
+      onBlockedNoCurrentWeek();
+    }
+    _updateDiscreteNotifiers();
   }
 
   void cancelDockDrag({required bool reduceMotion}) {
@@ -726,8 +736,7 @@ class ScheduleZoomController {
     _dockDragging = false;
     _dockBlockedNoCurrentWeek = false;
     _dockBlockedAccumulatedDelta = 0.0;
-    final target = _zoomController.value >= 0.5 ? 1.0 : 0.0;
-    if (target >= 0.5) {
+    if (_zoomController.value >= 0.5) {
       _targetZoom = 1.0;
       AppMotion.animateSpring(
         _zoomController,
@@ -810,6 +819,16 @@ class ScheduleZoomController {
 
   // ---- 内部状态同步 ----
 
+  void _withoutPageSync(VoidCallback action) {
+    final prev = _suppressPageSync;
+    _suppressPageSync = true;
+    try {
+      action();
+    } finally {
+      _suppressPageSync = prev;
+    }
+  }
+
   /// 跨周跳到目标周的相邻页（跳过中间页构建），再以 [spring] 滑入目标周，
   /// 同时把 `_dayController` 直接锚定在 [targetDay]，保证顶栏与底栏绝不闪现无关星期。
   void _startAdjacentPageSlideToDay({
@@ -825,16 +844,13 @@ class ScheduleZoomController {
       jumpToPageSilently(adjacentPage);
     }
 
-    _suppressPageSync = true;
-    try {
+    _withoutPageSync(() {
       _dayController.stop();
       _dayController.value = targetDay.toDouble();
       _pageSlideController.stop();
       _pageSlideController.value = adjacentPage.toDouble();
       _isProgrammaticPageSlide = true;
-    } finally {
-      _suppressPageSync = false;
-    }
+    });
     _updateDiscreteNotifiers();
     AppMotion.animateSpring(
       _pageSlideController,
@@ -854,19 +870,6 @@ class ScheduleZoomController {
     _syncPageDuringExit = false;
     _stopProgrammaticPageSlide();
     onSyncPage(settledPage.toDouble(), settledPage + 1);
-  }
-
-  void _animateDayTo(
-    int targetDay, {
-    required bool reduceMotion,
-    required SpringDescription spring,
-  }) {
-    AppMotion.animateSpring(
-      _dayController,
-      spring: spring,
-      to: targetDay.toDouble(),
-      reduceMotion: reduceMotion,
-    );
   }
 
   void _captureCurrentVerticalOffset(int week) {
@@ -961,9 +964,7 @@ class ScheduleZoomController {
       return;
     }
     if (_isProgrammaticPageSlide && !_pageSlideController.isAnimating) {
-      final finalPage = _pageSlideController.value
-          .round()
-          .clamp(0, _totalWeeks - 1);
+      final finalPage = _settledSlidePage;
       _isProgrammaticPageSlide = false;
       if (_syncPageDuringExit) {
         _finishExitPageAlignment(finalPage);
@@ -982,9 +983,8 @@ class ScheduleZoomController {
 
   void _syncPageIfActive() {
     if (_suppressPageSync || (!isZoomed && !_syncPageDuringExit)) return;
-    final targetWeek = _isProgrammaticPageSlide
-        ? (_pageSlideController.value.round().clamp(0, _totalWeeks - 1) + 1)
-        : focusedWeek;
+    final targetWeek =
+        _isProgrammaticPageSlide ? (_settledSlidePage + 1) : focusedWeek;
     onSyncPage(page, targetWeek);
   }
 

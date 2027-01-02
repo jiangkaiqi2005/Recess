@@ -91,7 +91,6 @@ class ImportNotifier extends StateNotifier<ImportState> {
     // 换文件：旧文件的课程、平台与诊断一并清理，避免跨文件串用。
     state = state.copyWith(
       status: ImportStatus.picking,
-      errorMessage: null,
       courses: const [],
       diagnostics: const [],
       platforms: const {},

@@ -72,95 +72,21 @@ class BackupFile {
     String? activeSemesterId;
 
     for (final raw in rawSemesters) {
-      if (raw is! Map) {
+      if (raw is! Map<String, dynamic>) {
         throw const FormatException('备份文件格式错误：学期项不是对象');
       }
-      final s = raw as Map<String, dynamic>;
-      final id = s['id']?.toString() ?? '';
-      if (id.isEmpty) throw const FormatException('备份中存在无 id 的学期');
-      if (!semesterIds.add(id)) {
-        throw FormatException('备份中存在重复的学期 id：$id');
-      }
-      final name = s['name']?.toString() ?? '';
-      final startDateRaw = s['startDate']?.toString();
-      final totalWeeks = toIntOrNull(s['totalWeeks']);
-      if (startDateRaw == null || totalWeeks == null) {
-        throw FormatException('学期「$name」缺少 startDate 或 totalWeeks');
-      }
-      final startDate = DateTime.tryParse(startDateRaw);
-      if (startDate == null) {
-        throw FormatException('学期「$name」的 startDate 非法');
-      }
-      final override = toIntOrNull(s['currentWeekOverride']);
-      final sem = Semester(
-        id: id,
-        name: name,
-        startDate: startDate,
-        totalWeeks: totalWeeks,
-        currentWeekOverride: override,
-      );
+      final sem = _parseSemester(raw, semesterIds);
       semesters.add(sem);
-      if (s['isActive'] == true) activeSemesterId = id;
+      if (raw['isActive'] == true) activeSemesterId = sem.id;
 
-      final rawCourses = s['courses'];
+      final rawCourses = raw['courses'];
       if (rawCourses is List) {
-        final courses = <Course>[];
-        for (final rc in rawCourses) {
-          if (rc is! Map) continue;
-          final map = rc as Map<String, dynamic>;
-          if (map.containsKey('useExplicitTimes') &&
-              map['useExplicitTimes'] is! bool) {
-            throw const FormatException('备份中存在无法识别的课程钟点使用方式');
-          }
-          final cid = map['id']?.toString() ?? '';
-          if (cid.isEmpty) continue; // 旧版导出无 id 的兜底：丢弃该条
-          final cname = map['name']?.toString() ?? '';
-          final day = toIntOrNull(map['dayOfWeek']);
-          final start = toIntOrNull(map['startSection']);
-          final end = toIntOrNull(map['endSection']);
-          if (cname.isEmpty || day == null || start == null || end == null) {
-            continue;
-          }
-          courses.add(Course(
-            id: cid,
-            semesterId: id,
-            name: cname,
-            teacher: toStringOrNull(map['teacher']),
-            location: toStringOrNull(map['location']),
-            dayOfWeek: day,
-            startSection: start,
-            endSection: end,
-            startTime: map['startTime']?.toString(),
-            endTime: map['endTime']?.toString(),
-            useExplicitTimes: map['useExplicitTimes'] as bool? ?? false,
-            weeks: _weeks(map['weeks']),
-            colorValue: toIntOrNull(map['colorValue']) ??
-                parseHexColor(map['color']?.toString(), fallback: 0xFF5B8DEF),
-            notes: toStringOrNull(map['notes']),
-          ));
-        }
-        coursesBySemester[id] = courses;
+        coursesBySemester[sem.id] = _parseCourses(rawCourses, sem.id);
       }
-      final rawFullWeek = s['fullWeekCourses'];
-      fullWeekCoursesBySemester[id] = [
-        if (rawFullWeek is List)
-          for (final rc in rawFullWeek)
-            if (rc is Map &&
-                (rc['id']?.toString() ?? '').isNotEmpty &&
-                (rc['name']?.toString() ?? '').isNotEmpty)
-              FullWeekCourse(
-                id: rc['id'].toString(),
-                semesterId: id,
-                name: rc['name'].toString(),
-                teacher: toStringOrNull(rc['teacher']),
-                location: toStringOrNull(rc['location']),
-                weeks: _weeks(rc['weeks']),
-                colorValue: toIntOrNull(rc['colorValue']) ?? 0xFF5B8DEF,
-                notes: toStringOrNull(rc['notes']),
-              ),
-      ];
+      fullWeekCoursesBySemester[sem.id] =
+          _parseFullWeekCourses(raw['fullWeekCourses'], sem.id);
       // 旧版备份没有 platforms 字段，解析为空即可。
-      platformsBySemester[id] = parseCoursePlatformGroups(s['platforms']);
+      platformsBySemester[sem.id] = parseCoursePlatformGroups(raw['platforms']);
     }
     return BackupFile._(
       semesters: semesters,
@@ -169,6 +95,100 @@ class BackupFile {
       platformsBySemester: platformsBySemester,
       activeSemesterId: activeSemesterId,
     );
+  }
+
+  static Semester _parseSemester(
+    Map<String, dynamic> s,
+    Set<String> seenIds,
+  ) {
+    final id = s['id']?.toString() ?? '';
+    if (id.isEmpty) throw const FormatException('备份中存在无 id 的学期');
+    if (!seenIds.add(id)) {
+      throw FormatException('备份中存在重复的学期 id：$id');
+    }
+    final name = s['name']?.toString() ?? '';
+    final startDateRaw = s['startDate']?.toString();
+    final totalWeeks = toIntOrNull(s['totalWeeks']);
+    if (startDateRaw == null || totalWeeks == null) {
+      throw FormatException('学期「$name」缺少 startDate 或 totalWeeks');
+    }
+    final startDate = DateTime.tryParse(startDateRaw);
+    if (startDate == null) {
+      throw FormatException('学期「$name」的 startDate 非法');
+    }
+    return Semester(
+      id: id,
+      name: name,
+      startDate: startDate,
+      totalWeeks: totalWeeks,
+      currentWeekOverride: toIntOrNull(s['currentWeekOverride']),
+    );
+  }
+
+  static List<Course> _parseCourses(
+    List<dynamic> rawCourses,
+    String semesterId,
+  ) {
+    final courses = <Course>[];
+    for (final rc in rawCourses) {
+      if (rc is! Map<String, dynamic>) continue;
+      if (rc.containsKey('useExplicitTimes') &&
+          rc['useExplicitTimes'] is! bool) {
+        throw const FormatException('备份中存在无法识别的课程钟点使用方式');
+      }
+      final cid = rc['id']?.toString() ?? '';
+      if (cid.isEmpty) continue; // 旧版导出无 id 的兜底：丢弃该条
+      final cname = rc['name']?.toString() ?? '';
+      final day = toIntOrNull(rc['dayOfWeek']);
+      final start = toIntOrNull(rc['startSection']);
+      final end = toIntOrNull(rc['endSection']);
+      if (cname.isEmpty || day == null || start == null || end == null) {
+        continue;
+      }
+      courses.add(Course(
+        id: cid,
+        semesterId: semesterId,
+        name: cname,
+        teacher: toStringOrNull(rc['teacher']),
+        location: toStringOrNull(rc['location']),
+        dayOfWeek: day,
+        startSection: start,
+        endSection: end,
+        startTime: rc['startTime']?.toString(),
+        endTime: rc['endTime']?.toString(),
+        useExplicitTimes: rc['useExplicitTimes'] as bool? ?? false,
+        weeks: _weeks(rc['weeks']),
+        colorValue: toIntOrNull(rc['colorValue']) ??
+            parseHexColor(rc['color']?.toString(), fallback: 0xFF5B8DEF),
+        notes: toStringOrNull(rc['notes']),
+      ));
+    }
+    return courses;
+  }
+
+  static List<FullWeekCourse> _parseFullWeekCourses(
+    Object? rawFullWeek,
+    String semesterId,
+  ) {
+    if (rawFullWeek is! List) return const [];
+    final courses = <FullWeekCourse>[];
+    for (final rc in rawFullWeek) {
+      if (rc is! Map<String, dynamic>) continue;
+      final cid = rc['id']?.toString() ?? '';
+      final cname = rc['name']?.toString() ?? '';
+      if (cid.isEmpty || cname.isEmpty) continue;
+      courses.add(FullWeekCourse(
+        id: cid,
+        semesterId: semesterId,
+        name: cname,
+        teacher: toStringOrNull(rc['teacher']),
+        location: toStringOrNull(rc['location']),
+        weeks: _weeks(rc['weeks']),
+        colorValue: toIntOrNull(rc['colorValue']) ?? 0xFF5B8DEF,
+        notes: toStringOrNull(rc['notes']),
+      ));
+    }
+    return courses;
   }
 
   static List<int> _weeks(dynamic v) {
@@ -219,18 +239,13 @@ class BackupRepository {
 
     final active = await semesterRepo.getActiveSemester();
     final semesters = await semesterRepo.getSemesters();
-    final data = <String, dynamic>{
-      'app': 'recess',
-      'version': 2,
-      'exportedAt': DateTime.now().toIso8601String(),
-      'semesters': <Map<String, dynamic>>[],
-    };
+    final semesterEntries = <Map<String, dynamic>>[];
 
     for (final semester in semesters) {
       final courses = await courseRepo.getCourses(semester.id);
       final fullWeekCourses = await fullWeekRepo.getAll(semester.id);
       final platforms = await platformRepo.getPlatformsBySemester(semester.id);
-      (data['semesters'] as List).add({
+      semesterEntries.add({
         'id': semester.id,
         'name': semester.name,
         'startDate': semester.startDate.toIso8601String(),
@@ -245,6 +260,12 @@ class BackupRepository {
         },
       });
     }
+    final data = <String, dynamic>{
+      'app': 'recess',
+      'version': 2,
+      'exportedAt': DateTime.now().toIso8601String(),
+      'semesters': semesterEntries,
+    };
     return const JsonEncoder.withIndent('  ').convert(data);
   }
 

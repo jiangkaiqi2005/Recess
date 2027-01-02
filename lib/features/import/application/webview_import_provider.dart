@@ -65,19 +65,28 @@ class WebviewImportNotifier extends StateNotifier<WebviewImportState> {
   void setMode(ImportMode mode) => state = state.copyWith(mode: mode);
 
   /// 解析结果进入预览：把 [courses] 全部设为勾选态。
-  void showPreview(List<ImportCourse> courses, int skippedCount) {
+  void showPreview(List<ImportCourse> courses, int skippedCount) =>
+      _enterPreview(courses, skippedCount);
+
+  void showValidatedPreview(WebviewCoursePreview preview) => _enterPreview(
+        preview.courses,
+        preview.skippedCount,
+        preview: preview,
+      );
+
+  void _enterPreview(
+    List<ImportCourse> courses,
+    int skippedCount, {
+    WebviewCoursePreview? preview,
+  }) {
     state = state.copyWith(
       phase: WebviewPhase.preview,
       courses: courses.map((c) => c.withSelected(true)).toList(growable: false),
       skippedCount: skippedCount,
       extracting: false,
       loading: false,
+      preview: preview,
     );
-  }
-
-  void showValidatedPreview(WebviewCoursePreview preview) {
-    showPreview(preview.courses, preview.skippedCount);
-    state = state.copyWith(preview: preview);
   }
 
   void toggle(int index) {

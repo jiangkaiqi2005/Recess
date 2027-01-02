@@ -27,21 +27,20 @@ List<int> computeWeekCourseCounts({
 }) {
   final safeTotal = totalWeeks < 1 ? 1 : totalWeeks;
   final counts = List<int>.filled(safeTotal, 0);
-  for (final course in courses) {
+  void accumulate(List<int> weeks) {
     final seen = <int>{};
-    for (final week in course.weeks) {
+    for (final week in weeks) {
       if (week >= 1 && week <= safeTotal && seen.add(week)) {
         counts[week - 1]++;
       }
     }
   }
+
+  for (final course in courses) {
+    accumulate(course.weeks);
+  }
   for (final course in fullWeekCourses) {
-    final seen = <int>{};
-    for (final week in course.weeks) {
-      if (week >= 1 && week <= safeTotal && seen.add(week)) {
-        counts[week - 1]++;
-      }
-    }
+    accumulate(course.weeks);
   }
   return counts;
 }
@@ -144,9 +143,7 @@ RulerBarGeometry computeRulerBarGeometry({
     final step = maxDist > 0 ? math.min(0.022, 0.44 / maxDist) : 0.0;
     final delay = 0.14 + (week - originWeek).abs() * step;
     final raw = morphSegment(clampedT, delay, delay + 0.42);
-    grow = raw <= 0.0
-        ? 0.0
-        : (raw >= 1.0 ? 1.0 : _easeOutBack(raw));
+    grow = _clampedEaseOutBack(raw);
   }
 
   final d = (week - focusWeek) / kRulerFisheyeSigma;
@@ -171,7 +168,9 @@ RulerBarGeometry computeRulerBarGeometry({
 }
 
 /// 标准 `Curves.easeOutBack` 公式（纯数学实现，避免依赖 UI 曲线包）。
-double _easeOutBack(double t) {
+double _clampedEaseOutBack(double t) {
+  if (t <= 0.0) return 0.0;
+  if (t >= 1.0) return 1.0;
   const s = 1.70158;
   final inv = t - 1.0;
   return inv * inv * ((s + 1.0) * inv + s) + 1.0;

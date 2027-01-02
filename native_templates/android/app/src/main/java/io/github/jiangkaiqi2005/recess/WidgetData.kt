@@ -13,6 +13,7 @@ import android.content.Context
 import java.time.LocalDate
 import java.time.LocalDateTime
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * 一次读取得到的原生侧数据快照。
@@ -48,26 +49,26 @@ internal data class WidgetData(
             )
         }
 
-        private fun parseOccurrences(raw: String?): List<WidgetOccurrence> {
+        fun loadSelection(context: Context): WidgetSelection {
+            val data = load(context)
+            return WidgetSelector.select(
+                now = LocalDateTime.now(),
+                occurrences = data.occurrences,
+                days = data.days,
+                loaded = data.loaded
+            )
+        }
+
+        private inline fun <T> parseJsonArray(
+            raw: String?,
+            parse: (JSONObject) -> T
+        ): List<T> {
             if (raw.isNullOrEmpty()) return emptyList()
             return try {
                 val array = JSONArray(raw)
-                buildList {
+                buildList(array.length()) {
                     for (index in 0 until array.length()) {
-                        val item = array.getJSONObject(index)
-                        add(
-                            WidgetOccurrence(
-                                date = LocalDate.parse(item.getString("date")),
-                                start = parseMoment(item.optString("start", "")),
-                                end = parseMoment(item.optString("end", "")),
-                                startSection = item.optInt("start_section", 0),
-                                endSection = item.optInt("end_section", 0),
-                                name = item.optString("name", ""),
-                                location = item.optString("location", ""),
-                                colorLight = item.optLong("color", 0L).toInt(),
-                                colorDark = item.optLong("color_dark", 0L).toInt()
-                            )
-                        )
+                        add(parse(array.getJSONObject(index)))
                     }
                 }
             } catch (_: Exception) {
@@ -76,26 +77,29 @@ internal data class WidgetData(
             }
         }
 
-        private fun parseDays(raw: String?): List<WidgetDay> {
-            if (raw.isNullOrEmpty()) return emptyList()
-            return try {
-                val array = JSONArray(raw)
-                buildList {
-                    for (index in 0 until array.length()) {
-                        val item = array.getJSONObject(index)
-                        val week = item.optInt("week", 0)
-                        add(
-                            WidgetDay(
-                                date = LocalDate.parse(item.getString("date")),
-                                week = week.takeIf { it > 0 }
-                            )
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                emptyList()
+        private fun parseOccurrences(raw: String?): List<WidgetOccurrence> =
+            parseJsonArray(raw) { item ->
+                WidgetOccurrence(
+                    date = LocalDate.parse(item.getString("date")),
+                    start = parseMoment(item.optString("start", "")),
+                    end = parseMoment(item.optString("end", "")),
+                    startSection = item.optInt("start_section", 0),
+                    endSection = item.optInt("end_section", 0),
+                    name = item.optString("name", ""),
+                    location = item.optString("location", ""),
+                    colorLight = item.optLong("color", 0L).toInt(),
+                    colorDark = item.optLong("color_dark", 0L).toInt()
+                )
             }
-        }
+
+        private fun parseDays(raw: String?): List<WidgetDay> =
+            parseJsonArray(raw) { item ->
+                val week = item.optInt("week", 0)
+                WidgetDay(
+                    date = LocalDate.parse(item.getString("date")),
+                    week = week.takeIf { it > 0 }
+                )
+            }
 
         private fun parseMoment(value: String): LocalDateTime? {
             if (value.isEmpty()) return null

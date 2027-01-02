@@ -308,19 +308,11 @@ class _WeekViewState extends ConsumerState<WeekView> {
         Expanded(
           // 当前学期（上游）失败时不能当作无课程：同样进入失败重试状态。
           child: semesterAsync.hasError && !semesterAsync.isLoading
-              ? LoadFailedView(
-                  title: '课表加载失败',
-                  message: '课程数据没有读取出来，点击重试重新加载',
-                  onRetry: () => _retryReload(ref),
-                )
+              ? _buildLoadFailedView()
               : courseIndexAsync.when(
                   loading: () =>
                       const Center(child: CircularProgressIndicator()),
-                  error: (e, _) => LoadFailedView(
-                    title: '课表加载失败',
-                    message: '课程数据没有读取出来，点击重试重新加载',
-                    onRetry: () => _retryReload(ref),
-                  ),
+                  error: (e, _) => _buildLoadFailedView(),
                   data: (courseIndex) {
                     final byDay = courseIndex.daysForWeek(widget.selectedWeek);
                     final sectionCount =
@@ -341,64 +333,40 @@ class _WeekViewState extends ConsumerState<WeekView> {
                           ?.retryPendingScrollToNow(widget.selectedWeek);
                     }
 
-                    if (byDay == null) {
-                      final zoom = widget.zoomController;
-                      if (zoom == null) {
-                        return _buildEmptyWeekBody(
+                    Widget buildEmpty() => _buildEmptyWeekBody(
                           hasFullWeek: weekFullWeek.isNotEmpty,
                           hasAnyCourses: courseIndex.hasAnyCourses ||
                               fullWeekIndex.hasAnyCourses,
                         );
-                      }
-                      // 单日态下空周仍展示时间轴与 7 列空日提示（保留全天行与跨周连贯性），
-                      // 整周态沿用原有空周引导视图。
-                      return ValueListenableBuilder<bool>(
-                        valueListenable: zoom.isZoomedNotifier,
-                        builder: (context, isZoomed, _) {
-                          if (!isZoomed) {
-                            return _buildEmptyWeekBody(
-                              hasFullWeek: weekFullWeek.isNotEmpty,
-                              hasAnyCourses: courseIndex.hasAnyCourses ||
-                                  fullWeekIndex.hasAnyCourses,
-                            );
-                          }
-                          return _buildGridBody(
-                            context: context,
-                            byDay: const [
-                              <Course>[],
-                              <Course>[],
-                              <Course>[],
-                              <Course>[],
-                              <Course>[],
-                              <Course>[],
-                              <Course>[],
-                            ],
-                            sectionCount: sectionCount,
-                            sectionHeight: sectionHeight,
-                            sectionTimes: sectionTimes,
-                            totalHeight: totalHeight,
-                            isCurrentWeek: isCurrentWeek,
-                            todayWeekday: todayWeekday,
-                            pageIndex: pageIndex,
-                            paletteStyle: paletteStyle,
-                            timeLineSettings: timeLineSettings,
-                          );
-                        },
-                      );
-                    }
 
-                    return _buildGridBody(
-                      context: context,
-                      byDay: byDay,
-                      sectionCount: sectionCount,
-                      sectionHeight: sectionHeight,
-                      sectionTimes: sectionTimes,
-                      totalHeight: totalHeight,
-                      isCurrentWeek: isCurrentWeek,
-                      todayWeekday: todayWeekday,
-                      pageIndex: pageIndex,
-                      paletteStyle: paletteStyle,
-                      timeLineSettings: timeLineSettings,
+                    Widget buildGrid(
+                      BuildContext gridContext,
+                      List<List<Course>> days,
+                    ) =>
+                        _buildGridBody(
+                          context: gridContext,
+                          byDay: days,
+                          sectionCount: sectionCount,
+                          sectionHeight: sectionHeight,
+                          sectionTimes: sectionTimes,
+                          totalHeight: totalHeight,
+                          isCurrentWeek: isCurrentWeek,
+                          todayWeekday: todayWeekday,
+                          pageIndex: pageIndex,
+                          paletteStyle: paletteStyle,
+                          timeLineSettings: timeLineSettings,
+                        );
+
+                    if (byDay != null) return buildGrid(context, byDay);
+                    final zoom = widget.zoomController;
+                    if (zoom == null) return buildEmpty();
+                    // 单日态下空周仍展示时间轴与 7 列空日提示（保留全天行与跨周连贯性），
+                    // 整周态沿用原有空周引导视图。
+                    return ValueListenableBuilder<bool>(
+                      valueListenable: zoom.isZoomedNotifier,
+                      builder: (builderContext, isZoomed, _) => isZoomed
+                          ? buildGrid(builderContext, _emptyWeekDays)
+                          : buildEmpty(),
                     );
                   },
                 ),
@@ -406,6 +374,22 @@ class _WeekViewState extends ConsumerState<WeekView> {
       ],
     );
   }
+
+  static const List<List<Course>> _emptyWeekDays = [
+    <Course>[],
+    <Course>[],
+    <Course>[],
+    <Course>[],
+    <Course>[],
+    <Course>[],
+    <Course>[],
+  ];
+
+  Widget _buildLoadFailedView() => LoadFailedView(
+        title: '课表加载失败',
+        message: '课程数据没有读取出来，点击重试重新加载',
+        onRetry: _retryReload,
+      );
 
   Widget _buildEmptyWeekBody({
     required bool hasFullWeek,
@@ -420,6 +404,64 @@ class _WeekViewState extends ConsumerState<WeekView> {
       onWebViewImport: widget.onWebViewImport,
     );
   }
+
+  _CourseTapHandler _makeTapCourseHandler(
+    BuildContext context,
+    Map<int, SectionTime> sectionTimes,
+  ) =>
+      (
+        Course course, {
+        required Rect? originRect,
+        required double originRadius,
+        required Widget? originPreview,
+        required Rect? Function() resolveReturnRect,
+        required PageMorphAnchor? Function() resolvePageReturnAnchor,
+        required StaticBlurSnapshotController? blurController,
+        required VoidCallback onClosed,
+      }) {
+        AppHaptics.press();
+        showCourseDetailSheet(
+          context,
+          course,
+          sectionTimes,
+          originRect: originRect,
+          originRadius: originRadius,
+          originPreview: originPreview,
+          resolveReturnRect: resolveReturnRect,
+          resolvePageReturnAnchor: resolvePageReturnAnchor,
+          blurController: blurController,
+          onClosed: onClosed,
+        );
+      };
+
+  _CourseLongPressHandler _makeLongPressCourseHandler(
+    BuildContext context,
+    CourseCardStyle cardStyle,
+    Map<int, SectionTime> sectionTimes,
+  ) =>
+      (
+        Course course,
+        Rect? cardRect,
+        CourseStatus? status,
+        PageMorphAnchor? Function() resolvePageReturnAnchor,
+      ) {
+        if (cardRect == null || cardRect.isEmpty) {
+          if (context.mounted) {
+            context.push('/course/edit', extra: course.id);
+          }
+          return null;
+        }
+        return _openCourseQuickMenu(
+          context: context,
+          course: course,
+          cardRect: cardRect,
+          cardStyle: cardStyle,
+          sectionTimes: sectionTimes,
+          status: status,
+          isWideCard: (widget.zoomController?.clampedZoom ?? 0.0) >= 0.5,
+          resolvePageReturnAnchor: resolvePageReturnAnchor,
+        );
+      };
 
   Widget _buildGridBody({
     required BuildContext context,
@@ -436,55 +478,9 @@ class _WeekViewState extends ConsumerState<WeekView> {
   }) {
     final cardStyle = CourseCardStyle.of(context, paletteStyle: paletteStyle);
     final zoomController = widget.zoomController;
-
-    void handleTapCourse(
-      Course course, {
-      required Rect? originRect,
-      required double originRadius,
-      required Widget? originPreview,
-      required Rect? Function() resolveReturnRect,
-      required PageMorphAnchor? Function() resolvePageReturnAnchor,
-      required StaticBlurSnapshotController? blurController,
-      required VoidCallback onClosed,
-    }) {
-      AppHaptics.press();
-      showCourseDetailSheet(
-        context,
-        course,
-        sectionTimes,
-        originRect: originRect,
-        originRadius: originRadius,
-        originPreview: originPreview,
-        resolveReturnRect: resolveReturnRect,
-        resolvePageReturnAnchor: resolvePageReturnAnchor,
-        blurController: blurController,
-        onClosed: onClosed,
-      );
-    }
-
-    GlassPillMenuSession<void>? handleLongPressCourse(
-      Course course,
-      Rect? cardRect,
-      CourseStatus? status,
-      PageMorphAnchor? Function() resolvePageReturnAnchor,
-    ) {
-      if (cardRect == null || cardRect.isEmpty) {
-        if (context.mounted) {
-          context.push('/course/edit', extra: course.id);
-        }
-        return null;
-      }
-      return _openCourseQuickMenu(
-        context: context,
-        course: course,
-        cardRect: cardRect,
-        cardStyle: cardStyle,
-        sectionTimes: sectionTimes,
-        status: status,
-        isWideCard: (zoomController?.clampedZoom ?? 0.0) >= 0.5,
-        resolvePageReturnAnchor: resolvePageReturnAnchor,
-      );
-    }
+    final handleTapCourse = _makeTapCourseHandler(context, sectionTimes);
+    final handleLongPressCourse =
+        _makeLongPressCourseHandler(context, cardStyle, sectionTimes);
 
     return SingleChildScrollView(
       key: const Key('week-view-vertical-scroll'),
@@ -600,14 +596,13 @@ class _WeekViewState extends ConsumerState<WeekView> {
     final brightness = Theme.of(context).brightness;
     final isDark = brightness == Brightness.dark;
     final radius = isWideCard ? _wideCardBorderRadius : _cardBorderRadius;
-    final baseColor = courseCardColor(
-      Color(course.colorValue),
-      brightness,
+    final displayColor = _resolveCourseDisplayColor(
+      colorValue: course.colorValue,
+      brightness: brightness,
       paletteStyle: cardStyle.paletteStyle,
+      isWideCard: isWideCard,
+      status: status,
     );
-    final displayColor = isWideCard && status == CourseStatus.done
-        ? desaturateCourseColor(baseColor, brightness)
-        : baseColor;
     Rect? selectedPillRect;
     final session = openGlassPillMenu<_CourseQuickAction>(
       context: context,
@@ -719,11 +714,28 @@ class _WeekViewState extends ConsumerState<WeekView> {
 
   /// 重试重新加载真正失败的数据源：课程流与当前学期（上游）一起失效，
   /// 不把上游失败当成无课程。不会切换学期或重置查看周。
-  void _retryReload(WidgetRef ref) {
+  void _retryReload() {
     ref.invalidate(activeSemesterProvider);
     ref.invalidate(scheduleCoursesProvider);
     ref.invalidate(scheduleFullWeekCoursesProvider);
   }
+}
+
+Color _resolveCourseDisplayColor({
+  required int colorValue,
+  required Brightness brightness,
+  required CoursePaletteStyle paletteStyle,
+  required bool isWideCard,
+  required CourseStatus? status,
+}) {
+  final baseColor = courseCardColor(
+    Color(colorValue),
+    brightness,
+    paletteStyle: paletteStyle,
+  );
+  return isWideCard && status == CourseStatus.done
+      ? desaturateCourseColor(baseColor, brightness)
+      : baseColor;
 }
 
 /// 跨周同步纵向滚动控制器：
@@ -1700,30 +1712,29 @@ class _DayColumnState extends State<_DayColumn> {
         _rectFor(courseId);
   }
 
+  Course? _findCourse(String courseId) {
+    for (final c in widget.courses) {
+      if (c.id == courseId) return c;
+    }
+    return null;
+  }
+
   PageMorphAnchor? _resolveLocalCourseAnchor(String courseId) {
     if (!mounted) return null;
-    Course? course;
-    for (final c in widget.courses) {
-      if (c.id == courseId) {
-        course = c;
-        break;
-      }
-    }
-    if (course == null) return null;
+    final target = _findCourse(courseId);
+    if (target == null) return null;
     final rect = _visibleRectFor(courseId);
     if (rect == null) return null;
-    final target = course;
     final zoom = widget.zoomController?.clampedZoom ?? 0.0;
     final isWide = zoom >= 0.5;
     final status = widget.courseStatuses[target.id];
-    final baseColor = courseCardColor(
-      Color(target.colorValue),
-      widget.cardStyle.brightness,
+    final color = _resolveCourseDisplayColor(
+      colorValue: target.colorValue,
+      brightness: widget.cardStyle.brightness,
       paletteStyle: widget.cardStyle.paletteStyle,
+      isWideCard: isWide,
+      status: status,
     );
-    final color = isWide && status == CourseStatus.done
-        ? desaturateCourseColor(baseColor, widget.cardStyle.brightness)
-        : baseColor;
     final radius = computeCardBorderRadius(zoom);
     final sectionTimes = widget.sectionTimes;
     return PageMorphAnchor(
@@ -2204,23 +2215,31 @@ class _CurrentTimeIndicator extends StatelessWidget {
       ),
     );
 
+    Widget positionedIndicator({
+      required double topOffset,
+      double? height,
+      required Widget child,
+    }) =>
+        Positioned(
+          key: const Key('week-view-now-indicator'),
+          top: math.max(0, top - topOffset),
+          left: -2,
+          right: 1,
+          height: height,
+          child: IgnorePointer(child: child),
+        );
+
+    final narrowRow = Row(
+      children: [
+        narrowDot,
+        Expanded(child: line),
+      ],
+    );
+
     // 独立挂载的周视图（无单日缩放控制器）仅受「课表页当前时刻线」控制。
     if (zoom == null) {
       if (!showInWeekView) return const SizedBox.shrink();
-      return Positioned(
-        key: const Key('week-view-now-indicator'),
-        top: math.max(0, top - 3.5),
-        left: -2,
-        right: 1,
-        child: IgnorePointer(
-          child: Row(
-            children: [
-              narrowDot,
-              Expanded(child: line),
-            ],
-          ),
-        ),
-      );
+      return positionedIndicator(topOffset: 3.5, child: narrowRow);
     }
 
     // 仅课表页开启：整周态显示，放大进入单日时随 narrowOpacity 平滑淡出并卸载。
@@ -2229,21 +2248,11 @@ class _CurrentTimeIndicator extends StatelessWidget {
         valueListenable: zoom.mountNarrowNotifier,
         builder: (context, showNarrow, _) {
           if (!showNarrow) return const SizedBox.shrink();
-          return Positioned(
-            key: const Key('week-view-now-indicator'),
-            top: math.max(0, top - 3.5),
-            left: -2,
-            right: 1,
-            child: IgnorePointer(
-              child: FadeTransition(
-                opacity: zoom.narrowOpacityAnimation,
-                child: Row(
-                  children: [
-                    narrowDot,
-                    Expanded(child: line),
-                  ],
-                ),
-              ),
+          return positionedIndicator(
+            topOffset: 3.5,
+            child: FadeTransition(
+              opacity: zoom.narrowOpacityAnimation,
+              child: narrowRow,
             ),
           );
         },
@@ -2256,23 +2265,18 @@ class _CurrentTimeIndicator extends StatelessWidget {
         valueListenable: zoom.mountWideFor(pageIndex, dayIndex),
         builder: (context, showWide, _) {
           if (!showWide) return const SizedBox.shrink();
-          return Positioned(
-            key: const Key('week-view-now-indicator'),
-            top: math.max(0, top - 9.0),
-            left: -2,
-            right: 1,
+          return positionedIndicator(
+            topOffset: 9.0,
             height: 18,
-            child: IgnorePointer(
-              child: FadeTransition(
-                opacity: zoom.wideOpacityAnimation,
-                child: Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [
-                    line,
-                    if (timeText != null)
-                      _buildTimeLabel(scheme, primary, timeText),
-                  ],
-                ),
+            child: FadeTransition(
+              opacity: zoom.wideOpacityAnimation,
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                children: [
+                  line,
+                  if (timeText != null)
+                    _buildTimeLabel(scheme, primary, timeText),
+                ],
               ),
             ),
           );
@@ -2281,38 +2285,33 @@ class _CurrentTimeIndicator extends StatelessWidget {
     }
 
     // 两项均开启：细线全程连续，整周起点圆点与单日左侧时刻标签在缩放过渡期交叉淡换。
-    return Positioned(
-      key: const Key('week-view-now-indicator'),
-      top: math.max(0, top - 9.0),
-      left: -2,
-      right: 1,
+    return positionedIndicator(
+      topOffset: 9.0,
       height: 18,
-      child: IgnorePointer(
-        child: Stack(
-          alignment: Alignment.centerLeft,
-          children: [
-            Row(
-              children: [
-                FadeTransition(
-                  opacity: zoom.narrowOpacityAnimation,
-                  child: narrowDot,
-                ),
-                Expanded(child: line),
-              ],
-            ),
-            if (timeText != null)
-              ValueListenableBuilder<bool>(
-                valueListenable: zoom.mountWideFor(pageIndex, dayIndex),
-                builder: (context, showWide, _) {
-                  if (!showWide) return const SizedBox.shrink();
-                  return FadeTransition(
-                    opacity: zoom.wideOpacityAnimation,
-                    child: _buildTimeLabel(scheme, primary, timeText),
-                  );
-                },
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          Row(
+            children: [
+              FadeTransition(
+                opacity: zoom.narrowOpacityAnimation,
+                child: narrowDot,
               ),
-          ],
-        ),
+              Expanded(child: line),
+            ],
+          ),
+          if (timeText != null)
+            ValueListenableBuilder<bool>(
+              valueListenable: zoom.mountWideFor(pageIndex, dayIndex),
+              builder: (context, showWide, _) {
+                if (!showWide) return const SizedBox.shrink();
+                return FadeTransition(
+                  opacity: zoom.wideOpacityAnimation,
+                  child: _buildTimeLabel(scheme, primary, timeText),
+                );
+              },
+            ),
+        ],
       ),
     );
   }
@@ -2679,16 +2678,7 @@ class CourseCard extends StatelessWidget {
           children: [body, ongoingOverlay()],
         );
       }
-      return Semantics(
-        container: true,
-        button: true,
-        excludeSemantics: true,
-        label: _semanticLabel,
-        hint: '点击查看详情，长按展开快捷操作',
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: body,
-      );
+      return _wrapCardSemantics(body);
     }
 
     final doneColor = status == CourseStatus.done
@@ -2696,15 +2686,8 @@ class CourseCard extends StatelessWidget {
         : null;
 
     // 指针事件由列统一命中；读屏操作仍然逐张卡片触发。
-    return Semantics(
-      container: true,
-      button: true,
-      excludeSemantics: true,
-      label: _semanticLabel,
-      hint: '点击查看详情，长按展开快捷操作',
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: _AnimatedRRectCardBox(
+    return _wrapCardSemantics(
+      _AnimatedRRectCardBox(
         zoomListenable: zoom.zoomListenable,
         baseColor: baseColor,
         doneColor: doneColor,
@@ -2757,6 +2740,17 @@ class CourseCard extends StatelessWidget {
       ),
     );
   }
+
+  Widget _wrapCardSemantics(Widget child) => Semantics(
+        container: true,
+        button: true,
+        excludeSemantics: true,
+        label: _semanticLabel,
+        hint: '点击查看详情，长按展开快捷操作',
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: child,
+      );
 
   String get _semanticLabel {
     final details = <String>[
